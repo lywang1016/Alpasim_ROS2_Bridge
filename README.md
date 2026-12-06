@@ -1,0 +1,133 @@
+# AlpaSim ROS 2 Bridge
+
+在同一个仓库中运行 AlpaSim、ROS 2 bridge 和 NVIDIA Alpamayo 2 Edge。AlpaSim 提供六路相机和仿真状态，ROS planner 用相机、历史自车位姿和导航文本生成轨迹，外部 driver 把选中的轨迹交给仿真控制器。RViz2 用于查看相机、地图、车辆和轨迹。
+
+## 新机器首次运行
+
+需要 Ubuntu 24.04、系统 Python 3.12、ROS 2 Jazzy（含 RViz2、`robot_state_publisher`、`colcon`）、`uv`、Rust/Cargo、Git LFS，以及能访问 NVIDIA GPU 的 Docker Compose 环境。首次运行需要联网。Hugging Face 账号需要 [Alpamayo 2 Edge 权重](https://huggingface.co/nvidia/Alpamayo2-Edge) 和 [NuRec 场景](https://huggingface.co/datasets/nvidia/PhysicalAI-Autonomous-Vehicles-NuRec) 的访问权限。
+
+从这个仓库的 Git 地址克隆代码，进入仓库根目录。已有 checkout 时先 `git pull --ff-only`。下文命令均从仓库根目录执行。
+
+```bash
+nvidia-smi
+docker compose version
+uv --version
+
+python3 ros2_ws/scripts/setup_edge_host.py --build --login \
+  && bash ros2_ws/scripts/edge_ros smoke
+```
+
+`--login` 会提示输入 Hugging Face read token。设置了 `HF_TOKEN` 或已在当前 checkout 登录时，可以省略 `--login`。准备脚本会安装 AlpaSim 与 Edge SDK 的独立 Python 环境，下载模型与 V5 导航，生成 gRPC 绑定，构建并检查 ROS 包。看到 `GPU_FORWARD_OK` 说明 checkpoint 已在当前机器上完成一次推理。
+
+## 启动闭环
+
+用四个终端，各执行一条命令。前三个终端启动后，等 planner 显示 `EDGE_READY`、driver 开始监听 `6791`，再执行第 4 条。
+
+| 终端 | 命令 | 用途 |
+| --- | --- | --- |
+| 1 | `bash ros2_ws/scripts/edge_ros rviz` | 启动 ROS bridge、车辆模型和 RViz2 |
+| 2 | `bash ros2_ws/scripts/edge_ros planner` | 加载 Edge 模型，接收观测并输出轨迹 |
+| 3 | `bash ros2_ws/scripts/edge_ros driver` | 启动外部 driver，连接 AlpaSim 和 ROS planner |
+| 4 | `bash ros2_ws/scripts/edge_ros sim 200 clipgt-0b54c8d4-8119-431e-9ae8-5c70f5e64716` | 启动示例停车右转场景 |
+
+第一个场景启动时 Wizard 下载 USDZ 并准备所需 Docker 镜像。仿真开始后 RViz 才会收到相机图像。planner 日志里的 `navigation=official`、`nav[runtime_instruction]` 和 `selected=…/6` 分别对应导航模式、当前指令来源和六选一的轨迹结果。终端 4 输出本轮日志目录 `runs/edge-ros-*/`。
+
+### 更换场景和规划选项
+
+选择场景目录中提供六路相机、且有公开 V5 导航索引的 `clipgt-…`。先为该场景准备导航，再把相同的 ID 交给 `sim`。`sim` 的第一个位置参数是仿真步数，默认每步 0.1 s。实际运行耗时取决于渲染和推理。
+
+```bash
+scene=clipgt-0b54c8d4-8119-431e-9ae8-5c70f5e64716
+python3 ros2_ws/scripts/setup_edge_host.py --scene "$scene"
+bash ros2_ws/scripts/edge_ros sim 200 "$scene"
+```
+
+| planner 参数 | 含义 |
+| --- | --- |
+| `--navigation-source official` | 默认。用 runtime 提供且与请求时间匹配的 V5 导航文本 |
+| `--navigation-source geometry` | 根据当前 route 几何生成导航文本，适用于消融实验 |
+| `--candidates 1` 或 `--candidates 6` | 默认生成 6 条候选轨迹，再按横向连续性选择要执行的轨迹 |
+| `--seed N` | 设置用于对照实验的随机种子 |
+
+Edge 预设在起步阶段用 2.5 s 的记录轨迹预热历史观测，之后交由 planner 接管。单条模型轨迹为 64 个未来点，间隔 0.1 s。当前 `edge_ros sim` 用于交互观察，默认关闭批量评估；比较模型时记录场景 ID、导航模式、候选数、随机种子和接管后的结果。
+
+## RViz 配置与 ROS 接口
+
+RViz 的 Fixed Frame 设为 `map`。六路 `sensor_msgs/msg/Image` 的默认话题如下。
+
+| 相机 | 话题 |
+| --- | --- |
+| 左前侧视 | `/alpasim/camera/cross_left/image` |
+| 前广角 | `/alpasim/camera/front_wide/image` |
+| 前长焦 | `/alpasim/camera/front_tele/image` |
+| 右前侧视 | `/alpasim/camera/cross_right/image` |
+| 左后 | `/alpasim/camera/rear/image` |
+| 右后 | `/alpasim/camera/rear_right/image` |
+
+| 接口 | 用途 |
+| --- | --- |
+| `/clock`、`/tf`、`/tf_static` | 仿真时间和 `map`、`base_link`、传感器坐标变换 |
+| `/alpasim/ego_state` | 当前自车状态 |
+| `/alpasim/edge/session`、`/alpasim/edge/request`、`/alpasim/edge/response` | Edge 会话、推理请求和错误响应 |
+| `/alpasim/route/model_navigation_text` | 带时序信息的官方导航文本 |
+| `/alpasim/route/map`、`/alpasim/route/model_input` | 地图路线及自车坐标系的 route 点 |
+| `/alpasim/planning/ego/trajectory` | planner 给 driver 的未来轨迹 |
+| `/alpasim/ego/executed_path` | 本轮实际执行路径 |
+| `/alpasim/map/markers`、`/alpasim/actors/markers`、`/alpasim/navigation/markers` | RViz 地图、交通参与者与导航可视化 |
+| `/alpasim/map/get_vector_map` | 请求缓存的矢量地图 |
+| `/alpasim/navigation/get_ground_truth_ego_trajectory` | 使用记录轨迹的回放、数据采集与评估接口 |
+
+用 `ros2 topic list` 和 `ros2 topic hz /alpasim/camera/rear_right/image` 检查是否有图像流。直接调用 `ros2` 命令前，在 Bash 中加载 `source /opt/ros/jazzy/setup.bash` 与 `source ros2_ws/install/setup.bash`。
+
+### 保存六路相机布局
+
+受 Git 管理的配置是 `ros2_ws/src/ego_vehicle_description/rviz/my_config.rviz`。`edge_ros rviz` 从 ROS 包的 `share/ego_vehicle_description/rviz/` 目录加载安装后的文件。调整布局后，用 RViz 的 **Save Config As** 保存到上述源码路径，再 `git add` 该文件。
+
+对已构建过的工作空间，修改布局后可以只重装车辆描述包，再重启 RViz。
+
+```bash
+bash -c 'source /opt/ros/jazzy/setup.bash
+cd ros2_ws
+colcon build --base-paths src --packages-select ego_vehicle_description'
+```
+
+## 仓库结构与本地文件
+
+| 路径 | 内容 |
+| --- | --- |
+| `src/wizard/`、`src/runtime/`、`src/grpc/` | AlpaSim 场景启动、仿真循环和 gRPC 协议 |
+| `src/driver/` | 外部 Edge driver 及其端口、超时和话题配置 |
+| `ros2_ws/src/alpasim_bridge/`、`ros2_ws/src/alpasim_msgs/` | ROS 数据桥接、消息和服务 |
+| `ros2_ws/src/alpasim_planning/` | Edge planner、轨迹选择与回放等规划节点 |
+| `ros2_ws/src/ego_vehicle_description/` | URDF、RViz 布局与启动文件 |
+| `ros2_ws/src/alpasim_dataset_tools/` | 数据采集与 clip 管理 |
+| `ros2_ws/scripts/` | 主机准备、运行和录制脚本 |
+
+源码和六路 RViz 布局随 Git 同步。各 checkout 的大文件、构建产物和凭证由该机器生成。
+
+| 本地位置 | 内容 |
+| --- | --- |
+| `.local/huggingface/`、`.local/uv/` | Hugging Face 登录状态、下载与依赖缓存 |
+| `.venv/`、`ros2_ws/build/`、`ros2_ws/install/`、`ros2_ws/log/` | AlpaSim Python 环境和 ROS 构建产物 |
+| `.local/edge-sdk/`、`ros2_ws/models/alpamayo2_edge/.venv/` | 官方 Edge SDK 及其推理环境 |
+| `ros2_ws/models/alpamayo2_edge/checkpoint/` | Edge 模型权重 |
+| `src/runtime/edge_nav_data/v5_anonymized/` | 已下载的官方 V5 路线索引 |
+| `data/nre-artifacts/`、`runs/edge-ros-*/` | NuRec 场景缓存和每次运行的日志 |
+
+## 回放与数据采集
+
+`alpasim_planning` 还提供 `ground_truth_replay_planner` 和 `synthetic_trajectory_planner`。这两种 planner 用于轨迹回放、调试和采集，使用普通外部轨迹 driver。采集任务中的车辆轨迹可从 `/alpasim/ground_truth/ego/future_trajectory` 获取，在线 Edge 模型的观测使用历史位姿、相机和导航文本。
+
+`alpasim_dataset_tools` 中的 `data_batch_recorder` 使用独立输出目录，通过 clip 活动信号分段保存。批量采集的场景范围、输出目录和候选清单由 `ros2_ws/scripts/` 里的采集脚本提供。同一条录制链路中的 recorder 和场景脚本使用同一个绝对输出目录。
+
+## 常见问题
+
+| 表现 | 检查方法 |
+| --- | --- |
+| 权重下载返回 401 或 403 | 确认账号已获模型和 NuRec 访问权限，使用 `setup_edge_host.py --build --login` 登录。显式设置的 `HF_TOKEN` 会优先使用。 |
+| 编译失败，或 smoke 提示缺依赖 | 使用 `python3 ros2_ws/scripts/setup_edge_host.py --build` 完成构建，再运行 smoke。当前脚本会复用已经下载的模型。 |
+| planner 一直停在 `EDGE_READY` | 查看 driver 是否监听 `6791`、Wizard 是否启动成功、Docker 内能否访问配置的宿主机地址。默认 driver 地址为 `172.18.0.1:6791`。 |
+| 提示缺图像帧 | 确认场景实际提供六路相机，检查相机话题和 `surround_6cam` 预设。 |
+| 模型在运行但 RViz 只有旧布局 | 核对源码 `my_config.rviz` 后重建 `ego_vehicle_description`，让启动器读到更新的安装副本。 |
+
+维护 AlpaSim 核心时，可查看 [上游项目](https://github.com/NVlabs/alpasim)、[贡献与坐标约定](CONTRIBUTING.md) 和 [运行手册](docs/OPERATIONS.md)。许可证见 [LICENSE](LICENSE)。
