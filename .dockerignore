@@ -44,3 +44,9 @@ src/runtime/edge_nav_data/
 data/nre-artifacts/
 data/drivers/
 .venv/
+
+# Checkout-local Edge runtime files
+.local/
+data/trafficsim-models/
+data/ego-textures/public_carline_transformed/
+runs/

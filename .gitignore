@@ -60,3 +60,12 @@ __pycache__/
 *.jit
 *.usdz
 *.mcap
+
+# Local simulator asset links
+/data/drivers
+/data/nre-artifacts
+/data/trafficsim-models
+/data/ego-textures
+
+# Checkout-local Edge runtime files
+/.local/

@@ -2,7 +2,11 @@
 # The installer places this file in <ROS workspace>/scripts.
 set -eo pipefail
 ws="$(cd "$(dirname "$0")/.." && pwd -P)"
+sim="$(cd "$ws/.." && pwd -P)"
 bundle="$ws/models/alpamayo2_edge"
+export HF_HOME="$sim/.local/huggingface"
+export HF_HUB_CACHE="$HF_HOME/hub" HF_XET_CACHE="$HF_HOME/xet" HF_ASSETS_CACHE="$HF_HOME/assets"
+export UV_CACHE_DIR="$sim/.local/uv" UV_PROJECT_ENVIRONMENT="$sim/.venv"
 mode="${1:-help}"
 if [[ $# -gt 0 ]]; then shift; fi
 case "$mode" in
@@ -20,7 +24,6 @@ source "$ws/install/setup.bash"
 if [[ "$mode" == rviz ]]; then
   exec ros2 launch ego_vehicle_description display_sft_slow.launch.py "$@"
 fi
-sim="$(cd "$ws/.." && pwd -P)"
 cd "$sim"
 # Use the patched generated stubs and runtime schema, including when an older
 # wheel is present in this environment. ROS setup and the model worker stay separate.
@@ -39,7 +42,8 @@ scene="${2:-clipgt-0b54c8d4-8119-431e-9ae8-5c70f5e64716}"
 if [[ $# -gt 0 ]]; then shift; fi
 if [[ $# -gt 0 ]]; then shift; fi
 [[ "$steps" =~ ^[1-9][0-9]*$ && "$scene" =~ ^clipgt-[0-9a-fA-F-]{36}$ ]] || { echo "Expected a positive step count and a clipgt UUID" >&2; exit 2; }
-run_dir="$(mktemp -d --tmpdir edge-ros-XXXXXX)"
+mkdir -p "$sim/runs"
+run_dir="$(mktemp -d "$sim/runs/edge-ros-XXXXXX")"
 echo "Edge scene=$scene steps=$steps wizard_dir=$run_dir"
 exec uv run --no-sync --project src/wizard alpasim_wizard \
   deploy=local topology=1gpu driver=edge_ros_external driver_source=external_static \
