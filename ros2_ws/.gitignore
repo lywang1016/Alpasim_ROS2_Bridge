@@ -1,0 +1,18 @@
+
+
+# Generated ROS workspace directories and locally configured model assets
+/build/
+/install/
+/log/
+/runs/
+/data/
+/datasets/
+/recordings/
+/checkpoints/
+/scripts/edge_ros_paths.json
+/models/*/checkpoint
+/models/*/runtime
+/models/*/.venv
+/models/*/.install.lock
+/local/
+__pycache__/

@@ -36,3 +36,11 @@ src/runtime/test_output
 **/.mypy_cache
 **/runs
 **/outputs
+
+# The ROS workspace and local bundles run on the host.
+.git
+ros2_ws/
+src/runtime/edge_nav_data/
+data/nre-artifacts/
+data/drivers/
+.venv/

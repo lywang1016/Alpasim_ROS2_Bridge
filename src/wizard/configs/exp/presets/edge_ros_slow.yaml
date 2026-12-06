@@ -1,0 +1,44 @@
+# @package _global_
+# Dedicated request-matched host driver. Other driver_source profiles are unchanged.
+wizard:
+  run_sim_services: ["renderer", "physics", "trafficsim", "controller", "runtime"]
+  timeout: 10800
+  external_services:
+    driver: ["172.18.0.1:6791"]
+runtime:
+  endpoints:
+    driver:
+      skip: false
+      n_concurrent_rollouts: 1
+    renderer:
+      n_concurrent_rollouts: 1
+    physics:
+      n_concurrent_rollouts: 1
+    controller:
+      n_concurrent_rollouts: 1
+  simulation_config:
+    edge_v5_route_index_dir: /repo/src/runtime/edge_nav_data/v5_anonymized
+    n_rollouts: 1
+    n_sim_steps: 200
+    control_timestep_us: 100000
+    pose_reporting_interval_us: 100000
+    realtime_factor: 0.0
+    planner_delay_us: 0
+    assert_zero_decision_delay: true
+    force_gt_duration_us: 2500000
+    skip_driver_during_force_gt: true
+    send_recording_ground_truth: false
+    # Six camera definitions come from +ros2_sensors=surround_6cam.
+
+# The fork already bind-mounts src at /repo/src. Resolve these bindings and the
+# patched Python sources in that mount even if the base image contains wheels.
+services:
+  runtime:
+    command:
+      - "env PYTHONPATH=/repo/src/grpc:/repo/src/runtime:/repo/src/utils uv run --no-sync python -m alpasim_runtime.simulate"
+      - "--user-config=/mnt/log_dir/{runtime_config_name}"
+      - "--network-config=/mnt/log_dir/generated-network-config.yaml"
+      - "--log-dir=/mnt/log_dir"
+      - "--log-level=${wizard.log_level}"
+      - "--array-job-dir=/mnt/array_job_dir"
+      - "--eval-config=/mnt/log_dir/eval-config.yaml"

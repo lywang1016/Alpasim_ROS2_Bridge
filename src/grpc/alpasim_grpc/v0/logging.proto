@@ -119,5 +119,6 @@ message LogEntry {
         omnidreams.video_model.VideoChunkReturn video_model_chunk_return = 29;
 
         nre.grpc.protos.sensorsim.BatchRGBRenderRequest batch_render_request = 30;
+        egodriver.NavigationInstruction navigation_instruction = 33;
     }
 }

@@ -1,0 +1,23 @@
+{
+  "date": "2026-11-15",
+  "status": "DEVELOPMENT_VERIFIED_AWAITING_LOCAL_CAPTURE",
+  "tests": 31,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "seconds": 1.172,
+  "real_ros2_or_alpasim_gpu_capture_run": false,
+  "ros_callbacks_use_test_shells": true,
+  "real_opencv_jpeg_writers_tested": true,
+  "real_hydra_composition_tested": true,
+  "original_annotation_reader_compatibility_tested": true,
+  "download_uses_local_test_asset": true,
+  "scene_id_and_artifact_uuid_distinguished": true,
+  "logical_scene_deduplication_and_resume_tested": true,
+  "recorder_receipt_required_for_success": true,
+  "no_custom_path_environment_variables_required": true,
+  "shared_runtime_or_planners_changed": false,
+  "unified_evaluator_implemented": false,
+  "edge_planner_implemented": false,
+  "single_ros_argument_group_and_cli_override_tested": true
+}

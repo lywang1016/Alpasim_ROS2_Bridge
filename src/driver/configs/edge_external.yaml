@@ -1,0 +1,7 @@
+host: "0.0.0.0"
+port: 6791
+request_timeout_s: 240.0
+request_topic: "/alpasim/edge/request"
+response_topic: "/alpasim/edge/response"
+session_topic: "/alpasim/edge/session"
+trajectory_topic: "/alpasim/planning/ego/trajectory"

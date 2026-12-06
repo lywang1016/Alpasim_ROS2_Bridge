@@ -9,6 +9,7 @@ import logging
 import os
 import uuid
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 import numpy as np
 from alpasim_grpc.v0.logging_pb2 import RolloutMetadata
@@ -28,6 +29,9 @@ from alpasim_utils.scene_data_source import SceneDataSource
 from trajdata.maps import VectorMap
 
 logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from alpasim_runtime.nav_route import RouteNavigator
 
 
 @dataclass(frozen=True)
@@ -173,6 +177,7 @@ class UnboundRollout:
     physics_update_mode: PhysicsUpdateMode
     save_path_root: str
     control_timestep_us: int
+    realtime_factor: float
     pose_reporting_interval_us: int
     camera_configs: list[RuntimeCameraConfig]
     first_camera_frame_ranges_us: dict[str, range]
@@ -199,6 +204,7 @@ class UnboundRollout:
     hidden_traffic_objs: TrafficObjects | None = None
 
     render_bundling: RenderBundling = RenderBundling.NONE
+    route_navigator: RouteNavigator | None = None
 
     @staticmethod
     def create(
@@ -212,6 +218,13 @@ class UnboundRollout:
     ) -> UnboundRollout:
         """Create UnboundRollout from SceneDataSource."""
         camera_configs = list(simulation_config.cameras)
+
+        if simulation_config.realtime_factor < 0.0:
+            raise ValueError(
+                "realtime_factor must be non-negative, "
+                f"got {simulation_config.realtime_factor}"
+            )
+        
         renderer_service.validate_timing_alignment(simulation_config)
         timing = _build_rollout_timing(
             simulation_config,
@@ -220,6 +233,12 @@ class UnboundRollout:
             renderer_service=renderer_service,
         )
         gt_ego_trajectory = data_source.rig.trajectory
+        route_navigator = None
+        if simulation_config.edge_v5_route_index_dir is not None:
+            from alpasim_runtime.nav_route import NavRouteLibrary, RouteNavigator
+            clip_id = data_source.scene_id
+            library = NavRouteLibrary.build(simulation_config.edge_v5_route_index_dir, {clip_id})
+            route_navigator = RouteNavigator(library.route_index_for_clip(clip_id), gt_ego_trajectory)
 
         # Filter out objects that are not in the time window
         all_objs_in_window = data_source.traffic_objects.clip_trajectories(
@@ -278,6 +297,7 @@ class UnboundRollout:
             rollout_uuid=session_uuid or str(uuid.uuid1()),
             scene_id=scene_id,
             gt_ego_trajectory=gt_ego_trajectory,
+            route_navigator=route_navigator,
             traffic_objs=traffic_objects,
             n_sim_steps=timing.n_sim_steps,
             egomotion_context_start_us=timing.egomotion_context_start_us,
@@ -288,6 +308,9 @@ class UnboundRollout:
             force_gt_duration_us=simulation_config.force_gt_duration_us,
             skip_driver_during_force_gt=simulation_config.skip_driver_during_force_gt,
             control_timestep_us=simulation_config.control_timestep_us,
+            realtime_factor=float(
+                simulation_config.realtime_factor
+            ),
             follow_log=None,
             save_path_root=os.path.join(rollouts_dir, scene_id),
             version_ids=version_ids,

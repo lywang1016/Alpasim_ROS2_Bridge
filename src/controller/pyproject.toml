@@ -18,6 +18,7 @@ dependencies = [
     "alpasim_grpc",
     "alpasim_utils[geometry]",
     "alpasim_plugins",
+    "casadi==3.7.2",
 ]
 authors = [
     {name = "Michael Watson", email = "mwatson@nvidia.com"},

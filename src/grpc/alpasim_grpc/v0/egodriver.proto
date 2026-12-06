@@ -14,9 +14,31 @@ service EgodriverService {
     rpc submit_image_observation (RolloutCameraImage) returns (common.Empty);
     rpc submit_egomotion_observation (RolloutEgoTrajectory) returns (common.Empty);
     rpc submit_route (RouteRequest) returns (common.Empty);
+    rpc submit_navigation (NavigationInstruction) returns (common.Empty);
     rpc submit_recording_ground_truth (GroundTruthRequest) returns (common.Empty);
     rpc drive (DriveRequest) returns (DriveResponse);
     rpc get_version (common.Empty) returns (common.VersionId);
+}
+
+// Wire-compatible with the upstream turn-by-turn navigation observation.
+message NavigationInstruction {
+    string session_uuid = 1;
+    fixed64 timestamp_us = 2;
+    string instruction_text = 3;
+    reserved 4, 5, 6;
+    message DebugInfo {
+        enum Status {
+            STATUS_UNSPECIFIED = 0;
+            UPCOMING = 1;
+            ACTIVE = 2;
+            OUTSIDE_HORIZON = 3;
+            ROUTE_COMPLETE = 4;
+        }
+        Status status = 1;
+        float remaining_distance_m = 2;
+        float route_offset_m = 3;
+    }
+    DebugInfo debug_info = 7;
 }
 
 message Route {

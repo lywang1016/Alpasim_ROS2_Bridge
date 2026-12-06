@@ -1,3 +1,185 @@
+uv run alpasim_wizard \
+  deploy=local \
+  topology=1gpu \
+  driver=vavam \
+  wizard.log_dir=/home/lab/alpasim/runs/ros2_pub \
+  wizard.run_method=NONE \
+  wizard.debug_flags.use_localhost=True \
+  runtime.simulation_config.n_rollouts=1
+
+sed -i \
+'s#/mnt/nre-data/scenesets/58747c33fd25a4c1b3ab10ed92536a1a#/home/lab/alpasim/data/nre-artifacts/scenesets/58747c33fd25a4c1b3ab10ed92536a1a#g' \
+/home/lab/alpasim/runs/ros2_pub/generated-user-config-0.yaml
+
+cd runs/ros2_pub
+
+docker compose -f docker-compose.yaml --profile sim up \
+  driver-0 controller-0 physics-0 renderer-0
+
+
+-------------------------------------------------------------------------------------
+cd src/runtime
+
+uv run python -m alpasim_runtime.simulate \
+  --user-config=../../runs/ros2_pub/generated-user-config-0.yaml \
+  --network-config=../../runs/ros2_pub/generated-network-config.yaml \
+  --log-dir=../../runs/ros2_pub \
+  --eval-config=../../runs/ros2_pub/eval-config.yaml \
+  --log-level=INFO
+-------------------------------------------------------------------------------------
+
+
+
+
+你的总体路线很清晰，而且顺序合理：
+
+获取全部可观测数据
+  ego state
+  多摄像头
+  周围交通参与者
+  地图/环境
+搞清外部控制接口
+  trajectory / waypoints
+  controller
+  physics
+导出评估信息
+  collision
+  offroad
+  progress
+  route deviation
+最后替换成自己的端到端模型
+
+阶段 1B：四摄像头
+阶段 1C：周围 actors
+阶段 1D：地图和 route
+阶段 1E：LiDAR 可行性探索
+
+-------------------------------------------------------------------------------------
+阶段 1B：四摄像头
+
+cd /home/lab/alpasim
+uv run python add_four_cameras.py
+
+
+docker compose -f docker-compose.yaml --profile sim down \
+  --remove-orphans
+
+docker compose -f docker-compose.yaml --profile sim up \
+  driver-0 controller-0 physics-0 renderer-0
+
+
+
+cd /home/lab/alpasim/src/runtime
+
+uv run python -m alpasim_runtime.simulate \
+  --user-config=../../runs/ros2_pub/generated-user-config-0.yaml \
+  --network-config=../../runs/ros2_pub/generated-network-config.yaml \
+  --log-dir=../../runs/ros2_pub \
+  --eval-config=../../runs/ros2_pub/eval-config.yaml \
+  --log-level=INFO \
+  2>&1 | tee ../../runs/ros2_pub/runtime_four_cameras.log
+
+
+
+cd /home/lab/alpasim
+
+uv run python apply_camera_profile.py \
+  --profile alpamayo_4cam \
+  --run-dir /home/lab/alpasim/runs/ros2_pub
+
+
+uv run python apply_camera_profile.py \
+  --profile surround_5cam \
+  --run-dir /home/lab/alpasim/runs/ros2_pub
+
+
+-------------------------------------------------------------------------------------
+阶段 1D：地图和 route
+
+USDZ_PATH=(/home/lab/alpasim/data/nre-artifacts/scenesets/58747c33fd25a4c1b3ab10ed92536a1a/**/*.usdz([1]))
+printf '%s\n' "$USDZ_PATH"
+
+cd /home/lab/alpasim/src/runtime
+
+uv run python ../../inspect_scene_map.py "$USDZ_PATH" \
+  2>&1 | tee /home/lab/alpasim/map_inspection.txt
+
+
+
+USDZ_PATH=(/home/lab/alpasim/data/nre-artifacts/scenesets/4dc47145d3a133ea0733fa30520aa46d/**/*.usdz([1]))
+printf '%s\n' "$USDZ_PATH"
+
+
+-------------------------------------------------------------------------------------
+手工driver
+clipgt-c14c031a-8c17-4d08-aa4d-23c020a6871e
+clipgt-01d503d4-449b-46fc-8d78-9085e70d3554
+
+
+uv run --project src/driver python -m alpasim_driver.main \
+  --config-path=/home/lab/alpasim/src/driver/configs \
+  --config-name=manual
+  
+uv run --project src/wizard alpasim_wizard \
+  deploy=local \
+  driver=manual \
+  driver_source=external_static \
+  topology=1gpu \
+  wizard.log_dir="$PWD/runs/manual_run_02" \
+  scenes.scene_ids='["clipgt-01d503d4-449b-46fc-8d78-9085e70d3554"]' \
+  wizard.external_services.driver='["172.23.0.1:6789"]'
+
+
+uv run --project src/wizard alpasim_wizard \
+  deploy=local \
+  driver=manual \
+  driver_source=external_static \
+  topology=1gpu \
+  wizard.log_dir="$PWD/runs/external_trajectory_run_01" \
+  scenes.scene_ids='["clipgt-01d503d4-449b-46fc-8d78-9085e70d3554"]' \
+  wizard.external_services.driver='["172.23.0.1:6789"]'
+
+
+uv run --project src/driver python -m alpasim_driver.main \
+  --config-path=/home/lab/alpasim/src/driver/configs \
+  --config-name=external_trajectory
+
+
+uv run --project src/wizard alpasim_wizard \
+  deploy=local \
+  driver=manual \
+  driver_source=external_static \
+  topology=1gpu \
+  wizard.log_dir="$PWD/runs/external_trajectory_run_01" \
+  scenes.scene_ids='["clipgt-01d503d4-449b-46fc-8d78-9085e70d3554"]' \
+  wizard.external_services.driver='["172.23.0.1:6789"]' \
+  runtime.simulation_config.n_sim_steps=200 \
+  runtime.simulation_config.control_timestep_us=100000 \
+  runtime.simulation_config.pose_reporting_interval_us=100000 \
+  +runtime.simulation_config.realtime_factor=1.0 \
+  'runtime.simulation_config.cameras=[{height:480,width:854,logical_id:camera_cross_left_120fov,frame_interval_us:100000,shutter_duration_us:30000},{height:480,width:854,logical_id:camera_front_wide_120fov,frame_interval_us:100000,shutter_duration_us:30000},{height:480,width:854,logical_id:camera_front_tele_30fov,frame_interval_us:100000,shutter_duration_us:30000},{height:480,width:854,logical_id:camera_cross_right_120fov,frame_interval_us:100000,shutter_duration_us:30000}]'
+
+cd /home/lab/alpasim
+
+uv run --project src/wizard alpasim_wizard \
+  deploy=local \
+  driver=manual \
+  driver_source=external_static \
+  topology=1gpu \
+  wizard.log_dir="$PWD/runs/external_vavam_official_camera" \
+  scenes.scene_ids='["clipgt-01d503d4-449b-46fc-8d78-9085e70d3554"]' \
+  wizard.external_services.driver='["172.23.0.1:6789"]' \
+  runtime.simulation_config.n_sim_steps=200 \
+  runtime.simulation_config.control_timestep_us=100000 \
+  runtime.simulation_config.pose_reporting_interval_us=100000 \
+  +runtime.simulation_config.image_format=jpeg \
+  +runtime.simulation_config.realtime_factor=1.0 \
+  'runtime.simulation_config.cameras=[{height:1080,width:1900,logical_id:camera_cross_left_120fov,frame_interval_us:100000,shutter_duration_us:30000},{height:1080,width:1900,logical_id:camera_front_wide_120fov,frame_interval_us:100000,shutter_duration_us:30000},{height:1080,width:1900,logical_id:camera_front_tele_30fov,frame_interval_us:100000,shutter_duration_us:30000},{height:1080,width:1900,logical_id:camera_cross_right_120fov,frame_interval_us:100000,shutter_duration_us:30000}]'
+  
+
+
+
+
 # AlpaSim: A modular, lightweight, and data-driven research simulator for autonomous driving
 
 <div align="center">

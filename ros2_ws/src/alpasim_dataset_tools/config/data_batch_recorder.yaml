@@ -1,0 +1,12 @@
+alpasim_data_batch_recorder:
+  ros__parameters:
+    # Required: set an explicit absolute path in this file or on the CLI.
+    # Example: ros2 run alpasim_dataset_tools data_batch_recorder --ros-args -p output_root:=/media/wly/Data/data_NuRec_v2
+    output_root: ""
+    require_scene_identity: true
+    clip_prefix: "test_clip_"
+    jpeg_quality: 90
+    image_queue_size: 64
+    report_period_sec: 5.0
+    gt_service_duration_sec: 3600
+    static_occupancy_service: "/alpasim/static_occupancy/get"

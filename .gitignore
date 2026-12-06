@@ -37,3 +37,26 @@ asset_harvesting/
 # which does not require uv.lock.
 **/uv.lock
 .worktrees/
+
+# Local AlpaSim and ROS 2 assets
+/.venv/
+/data/drivers/
+/data/nre-artifacts/
+/data/prometheus/
+/data/ego-textures/public_carline_transformed/
+/src/runtime/edge_nav_data/
+/runs/
+/src/grpc/alpasim_grpc/**/*_pb2.py
+/src/grpc/alpasim_grpc/**/*_pb2_grpc.py
+/src/grpc/alpasim_grpc/**/*_pb2.pyi
+/src/grpc/alpasim_grpc/**/*_pb2_grpc.pyi
+__pycache__/
+.env
+.env.local
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.jit
+*.usdz
+*.mcap
