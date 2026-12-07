@@ -13,11 +13,13 @@ nvidia-smi
 docker compose version
 uv --version
 
-python3 ros2_ws/scripts/setup_edge_host.py --build --login \
+/usr/bin/python3.12 -Es ros2_ws/scripts/setup_edge_host.py --build --login \
   && bash ros2_ws/scripts/edge_ros smoke
 ```
 
-`--login` 会提示输入 Hugging Face read token。设置了 `HF_TOKEN` 或已在当前 checkout 登录时，可以省略 `--login`。准备脚本会安装 AlpaSim 与 Edge SDK 的独立 Python 环境，下载模型与 V5 导航，生成 gRPC 绑定，构建并检查 ROS 包。看到 `GPU_FORWARD_OK` 说明 checkpoint 已在当前机器上完成一次推理。
+`--login` 会提示输入 Hugging Face read token。已设置 `HF_TOKEN` 或当前机器已登录 Hugging Face 时，可以省略这个参数。脚本用此 checkout 的 `.proto` 生成绑定，并用 `/usr/bin/python3.12` 构建 Jazzy 消息和节点。即使终端激活了 Conda，ROS 构建也使用同一个系统解释器。
+
+Edge 优先复用官方 Hugging Face 缓存里完整的 snapshot。升级时从旧 ROS 工作空间移到 `.local/ros-models/` 的已有官方权重也可以直接加载。若用 `hf download --local-dir` 下载到了单独的目录，首次命令可加 `--checkpoint /实际路径`。脚本记录该目录，`planner` 和 `smoke` 会直接从它加载。`GPU_FORWARD_OK` 表示模型已完成一次 GPU 推理。
 
 ## 启动闭环
 
@@ -38,7 +40,7 @@ python3 ros2_ws/scripts/setup_edge_host.py --build --login \
 
 ```bash
 scene=clipgt-0b54c8d4-8119-431e-9ae8-5c70f5e64716
-python3 ros2_ws/scripts/setup_edge_host.py --scene "$scene"
+/usr/bin/python3.12 -Es ros2_ws/scripts/setup_edge_host.py --scene "$scene"
 bash ros2_ws/scripts/edge_ros sim 200 "$scene"
 ```
 
@@ -98,7 +100,7 @@ colcon build --base-paths src --packages-select ego_vehicle_description'
 | `src/wizard/`、`src/runtime/`、`src/grpc/` | AlpaSim 场景启动、仿真循环和 gRPC 协议 |
 | `src/driver/` | 外部 Edge driver 及其端口、超时和话题配置 |
 | `ros2_ws/src/alpasim_bridge/`、`ros2_ws/src/alpasim_msgs/` | ROS 数据桥接、消息和服务 |
-| `ros2_ws/src/alpasim_planning/` | Edge planner、轨迹选择与回放等规划节点 |
+| `ros2_ws/src/alpasim_planning/` | Edge planner、独立推理 worker、轨迹选择与回放 |
 | `ros2_ws/src/ego_vehicle_description/` | URDF、RViz 布局与启动文件 |
 | `ros2_ws/src/alpasim_dataset_tools/` | 数据采集与 clip 管理 |
 | `ros2_ws/scripts/` | 主机准备、运行和录制脚本 |
@@ -107,10 +109,11 @@ colcon build --base-paths src --packages-select ego_vehicle_description'
 
 | 本地位置 | 内容 |
 | --- | --- |
-| `.local/huggingface/`、`.local/uv/` | Hugging Face 登录状态、下载与依赖缓存 |
-| `.venv/`、`ros2_ws/build/`、`ros2_ws/install/`、`ros2_ws/log/` | AlpaSim Python 环境和 ROS 构建产物 |
-| `.local/edge-sdk/`、`ros2_ws/models/alpamayo2_edge/.venv/` | 官方 Edge SDK 及其推理环境 |
-| `ros2_ws/models/alpamayo2_edge/checkpoint/` | Edge 模型权重 |
+| `.local/uv/`、`.local/alpasim-venv/` | 依赖缓存和此 checkout 的 AlpaSim Python 环境 |
+| `ros2_ws/build/`、`ros2_ws/install/`、`ros2_ws/log/` | 本地 ROS 构建产物 |
+| `.local/edge-sdk/`、`.local/edge-venv/` | 官方 Edge SDK 及独立推理环境 |
+| `~/.cache/huggingface/hub/`（或设置的 `HF_HUB_CACHE`） | 官方 snapshot 和模型权重，供同一机器共享 |
+| `.local/edge-checkpoint.txt` | 本 checkout 使用的权重路径 |
 | `src/runtime/edge_nav_data/v5_anonymized/` | 已下载的官方 V5 路线索引 |
 | `data/nre-artifacts/`、`runs/edge-ros-*/` | NuRec 场景缓存和每次运行的日志 |
 
@@ -125,7 +128,7 @@ colcon build --base-paths src --packages-select ego_vehicle_description'
 | 表现 | 检查方法 |
 | --- | --- |
 | 权重下载返回 401 或 403 | 确认账号已获模型和 NuRec 访问权限，使用 `setup_edge_host.py --build --login` 登录。显式设置的 `HF_TOKEN` 会优先使用。 |
-| 编译失败，或 smoke 提示缺依赖 | 使用 `python3 ros2_ws/scripts/setup_edge_host.py --build` 完成构建，再运行 smoke。当前脚本会复用已经下载的模型。 |
+| 系统 Python 缺 `catkin_pkg`、`rclpy` 或 `colcon_core` | 检查 Ubuntu 的 Jazzy 和 colcon 安装，使用 `/usr/bin/python3.12 -Es ros2_ws/scripts/setup_edge_host.py --build`。 |
 | planner 一直停在 `EDGE_READY` | 查看 driver 是否监听 `6791`、Wizard 是否启动成功、Docker 内能否访问配置的宿主机地址。默认 driver 地址为 `172.18.0.1:6791`。 |
 | 提示缺图像帧 | 确认场景实际提供六路相机，检查相机话题和 `surround_6cam` 预设。 |
 | 模型在运行但 RViz 只有旧布局 | 核对源码 `my_config.rviz` 后重建 `ego_vehicle_description`，让启动器读到更新的安装副本。 |

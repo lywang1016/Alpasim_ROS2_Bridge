@@ -35,7 +35,12 @@ OFFSETS = (-400_000_000, -200_000_000, 0)
 HISTORY_MOTION_SOURCE = "training_pose_time_xy_v1"
 DEFAULT_WORKSPACE = Path("/home/wly/projects/alpasim_ros2_ws")
 DEFAULT_TRAINING = Path("/home/wly/projects/sft_alpamayo_type")
-DEFAULT_MODELS = DEFAULT_WORKSPACE / "models" / POLICY
+if __package__:
+    from .workspace_layout import workspace_root
+else:
+    from workspace_layout import workspace_root
+
+DEFAULT_MODELS = workspace_root().parent / ".local/ros-models" / POLICY
 
 
 def read_json(path):

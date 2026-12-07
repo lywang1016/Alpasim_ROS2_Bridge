@@ -246,14 +246,14 @@ class VaVAMTrajectoryPlanner(Node):
         self.declare_parameter(
             "checkpoint_path",
             (
-                "models/vavam/"
+                ".local/ros-models/vavam/"
                 "VAM_width_1024_pretrained_139k.pt"
             ),
         )
         self.declare_parameter(
             "tokenizer_path",
             (
-                "models/vavam/"
+                ".local/ros-models/vavam/"
                 "VQ_ds16_16384_llamagen_encoder.jit"
             ),
         )
@@ -315,9 +315,9 @@ class VaVAMTrajectoryPlanner(Node):
             ).value
         )
         if not Path(checkpoint_path).is_absolute():
-            checkpoint_path = str(workspace_root() / checkpoint_path)
+            checkpoint_path = str(workspace_root().parent / checkpoint_path)
         if not Path(tokenizer_path).is_absolute():
-            tokenizer_path = str(workspace_root() / tokenizer_path)
+            tokenizer_path = str(workspace_root().parent / tokenizer_path)
         requested_device = str(
             self.get_parameter("device").value
         )

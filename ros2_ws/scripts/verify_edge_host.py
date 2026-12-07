@@ -12,6 +12,10 @@ from rclpy.serialization import deserialize_message, serialize_message
 
 
 def main(sim, ws, scene):
+    grpc_source = sim / "src/grpc"
+    for module in (egodriver_pb2, logging_pb2):
+        if not Path(module.__file__).resolve().is_relative_to(grpc_source):
+            raise RuntimeError(f"Using protobuf bindings from outside this checkout: {module.__file__}")
     sys.path.insert(0, str(sim / "src/driver/src/alpasim_driver"))
     sys.path.insert(0, str(ws / "src/alpasim_planning/alpasim_planning"))
     from edge_external_driver import navigation_message

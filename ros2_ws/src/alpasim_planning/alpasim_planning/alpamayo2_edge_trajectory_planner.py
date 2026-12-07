@@ -51,15 +51,18 @@ class NavigationInbox:
 
 
 class Worker:
-    def __init__(self, root):
-        env = {k:v for k,v in os.environ.items() if k not in {"PYTHONPATH","PYTHONHOME","VIRTUAL_ENV"}}
+    def __init__(self, python, checkpoint):
+        env = os.environ.copy()
+        for name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "LD_LIBRARY_PATH", "LD_PRELOAD"):
+            env.pop(name, None)
         env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYTHONNOUSERSITE="1")
         self.sock, child = socket.socketpair()
-        python = root / ".venv/bin/python"
+        worker = Path(__file__).resolve().with_name("edge_worker.py")
         try:
             self.process = subprocess.Popen(
-                [str(python), "-I", "-u", str(root / "edge_worker.py"), "--fd", str(child.fileno())],
-                pass_fds=(child.fileno(),), cwd=root, env=env)
+                [str(python), "-I", "-u", str(worker), "--checkpoint", str(checkpoint),
+                 "--fd", str(child.fileno())],
+                pass_fds=(child.fileno(),), cwd=worker.parent, env=env)
         except BaseException:
             self.sock.close()
             raise
@@ -143,17 +146,18 @@ def select_result(result, count, req, previous_plan):
 
 
 def ensure_selection_runtime(argv):
-    """Support direct python3 and ros2 run entry points using the existing driver environment."""
+    """Use the checkout's simulator Python for direct ROS entry points."""
+    sim = workspace_root().parent
     try:
-        from alpasim_utils.geometry import Pose
+        from alpasim_utils import geometry
+    except ImportError:
+        geometry = None
+    if geometry is not None and Path(geometry.__file__).resolve().is_relative_to(sim / "src/utils"):
         return
-    except ImportError as exc:
-        sim = workspace_root().parent
-        if os.environ.get("EDGE_SELECTION_REEXEC") or not (sim / "src/driver/pyproject.toml").is_file():
-            raise RuntimeError("Run the planner in the AlpaSim driver environment with alpasim_utils.geometry") from exc
-    env = dict(os.environ, EDGE_SELECTION_REEXEC="1")
-    os.execvpe("uv", ["uv", "run", "--no-sync", "--project", str(sim/"src/driver"),
-                      "python", str(Path(__file__).resolve()), *argv], env)
+    if Path(sys.prefix).resolve() == (sim / ".local/alpasim-venv").resolve():
+        raise RuntimeError("Missing geometry from this checkout. Run setup_edge_host.py --build.")
+    launcher = workspace_root() / "scripts/edge_ros"
+    os.execv("/bin/bash", ["/bin/bash", str(launcher), "planner", *argv])
 
 
 def make_message(req, values, Trajectory, Point):
@@ -359,7 +363,7 @@ def run(args, ros_args):
 
     node = worker = None
     try:
-        worker = Worker(args.model_root.resolve())
+        worker = Worker(args.worker_python, args.checkpoint)
         node = Planner(worker)
         node.get_logger().info(f"EDGE_READY gpu={worker.ready['gpu']} local={worker.ready['checkpoint']} "
                                f"candidates={args.candidates} navigation={navigation_source} "
@@ -379,7 +383,8 @@ def run(args, ros_args):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model-root", type=Path, help="Edge worker directory (defaults to the workspace model slot)")
+    parser.add_argument("--checkpoint", type=Path, help="Path to the official Edge checkpoint snapshot")
+    parser.add_argument("--worker-python", type=Path, help="Python from the Edge SDK environment")
     parser.add_argument("--nav-text", help="Explicit fixed instruction for a diagnostic rollout")
     parser.add_argument("--navigation-source", choices=("official", "geometry"),
                         help="Use timestamp-matched runtime text or the existing waypoint-based planner input")
@@ -391,8 +396,16 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     pos = argv.index("--ros-args") if "--ros-args" in argv else len(argv)
     args = parser.parse_args(argv[:pos])
-    if args.model_root is None:
-        args.model_root = workspace_root() / "models/alpamayo2_edge"
+    checkout = workspace_root().parent
+    if args.checkpoint is None:
+        state = checkout / ".local/edge-checkpoint.txt"
+        if not state.is_file() or not state.read_text().strip():
+            parser.error("run setup_edge_host.py --build to select the checkpoint")
+        args.checkpoint = Path(state.read_text().strip())
+    args.checkpoint = args.checkpoint.expanduser().resolve()
+    if args.worker_python is None:
+        args.worker_python = checkout / ".local/edge-venv/bin/python"
+    args.worker_python = args.worker_python.expanduser().absolute()
     args.navigation_source = args.navigation_source or ("geometry" if args.nav_text is not None else "official")
     if args.navigation_source == "official" and args.nav_text is not None:
         parser.error("--navigation-source official takes its text from the runtime; omit --nav-text")

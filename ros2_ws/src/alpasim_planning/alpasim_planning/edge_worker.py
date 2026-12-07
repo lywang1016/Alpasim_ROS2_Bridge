@@ -43,18 +43,16 @@ def prepare_sample(arrays, request):
 
 
 class Edge:
-    def __init__(self, root):
+    def __init__(self, checkpoint):
         import torch
         import alpamayo2_edge
         from alpamayo2_edge.checkpoint import load_model
 
-        sdk_path = Path(alpamayo2_edge.__file__).resolve()
-        sdk_roots = ((root / ".venv").resolve(), (root / "runtime").resolve())
-        if not any(sdk_path.is_relative_to(path) for path in sdk_roots):
-            raise RuntimeError(f"Edge runtime is outside the model bundle: {alpamayo2_edge.__file__}")
+        if not Path(alpamayo2_edge.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()):
+            raise RuntimeError(f"Edge SDK is outside the worker environment: {alpamayo2_edge.__file__}")
         if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
             raise RuntimeError("Edge requires a CUDA GPU with BF16 support; check nvidia-smi.")
-        self.model, _ = load_model(str(root / "checkpoint"), device="cuda", dtype="bfloat16",
+        self.model, _ = load_model(str(checkpoint), device="cuda", dtype="bfloat16",
                                    attn_implementation="sdpa", local_files_only=True)
         self.model.eval()
         self.device_name = torch.cuda.get_device_name(0)
@@ -119,12 +117,13 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--fd", type=int)
     mode.add_argument("--smoke", action="store_true")
+    parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--candidates", type=int, choices=(1, 6), default=6)
     args = parser.parse_args()
-    root = Path(__file__).resolve().parent
+    checkpoint = args.checkpoint.expanduser().resolve()
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     if args.smoke:
-        smoke(Edge(root), args.candidates)
+        smoke(Edge(checkpoint), args.candidates)
         return
     # A dedicated socket keeps native libraries' stdout/stderr out of the JSON protocol.
     with socket.socket(fileno=args.fd) as sock, sock.makefile("rwb") as stream:
@@ -132,8 +131,8 @@ def main():
             stream.write(json.dumps(payload, allow_nan=False).encode() + b"\n")
             stream.flush()
         try:
-            model = Edge(root)
-            send(dict(state="ready", gpu=model.device_name, checkpoint=str(root / "checkpoint")))
+            model = Edge(checkpoint)
+            send(dict(state="ready", gpu=model.device_name, checkpoint=str(checkpoint)))
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
             send(dict(state="error", error=str(exc)))

@@ -1,7 +1,7 @@
 vavam_trajectory_planner:
   ros__parameters:
-    checkpoint_path: "models/vavam/VAM_width_1024_pretrained_139k.pt"
-    tokenizer_path: "models/vavam/VQ_ds16_16384_llamagen_encoder.jit"
+    checkpoint_path: ".local/ros-models/vavam/VAM_width_1024_pretrained_139k.pt"
+    tokenizer_path: ".local/ros-models/vavam/VQ_ds16_16384_llamagen_encoder.jit"
     device: "cuda"
 
     camera_topic: "/alpasim/camera/front_wide/image"
