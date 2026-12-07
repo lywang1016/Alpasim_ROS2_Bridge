@@ -1,11 +1,11 @@
 """Paths, host environments and launch commands for the unified checkout."""
+
 import json
 import os
-from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
+from pathlib import Path
 from tempfile import mkdtemp
 from uuid import UUID
 
@@ -54,31 +54,76 @@ def cache_path(key, default):
     if in_old_checkout(path):
         path = default
     if in_old_checkout(path):
-        raise ValueError(f"Choose a Hugging Face cache outside the old checkouts ({key}).")
+        raise ValueError(
+            f"Choose a Hugging Face cache outside the old checkouts ({key})."
+        )
     return path.resolve()
 
 
 def host_environment():
     inherited = (
-        "HOME", "USER", "LOGNAME", "LANG", "TERM", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
-        "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "ROS_DOMAIN_ID", "ROS_LOCALHOST_ONLY",
-        "RMW_IMPLEMENTATION", "NVIDIA_VISIBLE_DEVICES", "CUDA_VISIBLE_DEVICES", "DOCKER_HOST",
-        "DOCKER_CONTEXT", "DOCKER_CONFIG", "SSH_AUTH_SOCK", "HTTP_PROXY", "HTTPS_PROXY",
-        "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
-        "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "HF_TOKEN", "HF_HUB_OFFLINE",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "TERM",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "ROS_DOMAIN_ID",
+        "ROS_LOCALHOST_ONLY",
+        "RMW_IMPLEMENTATION",
+        "NVIDIA_VISIBLE_DEVICES",
+        "CUDA_VISIBLE_DEVICES",
+        "DOCKER_HOST",
+        "DOCKER_CONTEXT",
+        "DOCKER_CONFIG",
+        "SSH_AUTH_SOCK",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "HF_TOKEN",
+        "HF_HUB_OFFLINE",
     )
-    env = {key: value for key, value in os.environ.items() if key in inherited or key.startswith("LC_")}
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key in inherited or key.startswith("LC_")
+    }
     home = Path.home()
     cache = cache_path("XDG_CACHE_HOME", home / ".cache")
     hf_home = cache_path("HF_HOME", cache / "huggingface")
-    hub = cache_path("HF_HUB_CACHE", cache_path("HUGGINGFACE_HUB_CACHE", hf_home / "hub"))
+    hub = cache_path(
+        "HF_HUB_CACHE", cache_path("HUGGINGFACE_HUB_CACHE", hf_home / "hub")
+    )
     env.update(
-        PATH=os.pathsep.join(map(str, (
-            Path("/usr/bin"), Path("/bin"), Path("/usr/local/bin"),
-            home / ".local/bin", home / ".cargo/bin", Path("/usr/local/sbin"), Path("/usr/sbin"),
-        ))),
+        PATH=os.pathsep.join(
+            map(
+                str,
+                (
+                    Path("/usr/bin"),
+                    Path("/bin"),
+                    Path("/usr/local/bin"),
+                    home / ".local/bin",
+                    home / ".cargo/bin",
+                    Path("/usr/local/sbin"),
+                    Path("/usr/sbin"),
+                ),
+            )
+        ),
         PYTHONNOUSERSITE="1",
-        HF_HOME=str(hf_home), HF_HUB_CACHE=str(hub),
+        HF_HOME=str(hf_home),
+        HF_HUB_CACHE=str(hub),
         UV_CACHE_DIR=str(inside_checkout(ROOT / ".local/uv")),
         COLCON_HOME=str(inside_checkout(ROOT / ".local/colcon")),
         COLCON_PYTHON_EXECUTABLE=str(SYSTEM_PYTHON),
@@ -92,19 +137,33 @@ def ros_environment(env, *, overlay=False):
         scripts.append(inside_checkout(WS / "install/local_setup.bash"))
     for script in scripts:
         if not script.is_file():
-            raise FileNotFoundError(f"Missing ROS setup {script}. Install Jazzy or run setup_edge_host.py --build.")
+            raise FileNotFoundError(
+                f"Missing ROS setup {script}. Install Jazzy or run setup_edge_host.py --build."
+            )
     layered = subprocess.check_output(
-        ["/bin/bash", "--noprofile", "--norc", "-ec",
-         'for setup in "$@"; do source "$setup" >&2; done; exec /usr/bin/env -0',
-         "edge-ros", *map(str, scripts)], cwd=ROOT, env=env,
+        [
+            "/bin/bash",
+            "--noprofile",
+            "--norc",
+            "-ec",
+            'for setup in "$@"; do source "$setup" >&2; done; exec /usr/bin/env -0',
+            "edge-ros",
+            *map(str, scripts),
+        ],
+        cwd=ROOT,
+        env=env,
     )
-    return dict(os.fsdecode(item).split("=", 1) for item in layered.split(b"\0") if item)
+    return dict(
+        os.fsdecode(item).split("=", 1) for item in layered.split(b"\0") if item
+    )
 
 
 def python_in(environment):
     path = inside_checkout(environment) / "bin/python"
     if not path.is_file():
-        raise FileNotFoundError(f"Missing {path}. Run setup_edge_host.py --build first.")
+        raise FileNotFoundError(
+            f"Missing {path}. Run setup_edge_host.py --build first."
+        )
     return str(path)
 
 
@@ -119,7 +178,9 @@ def sim_environment(env):
 def checkpoint_files(path):
     path = path.expanduser()
     if in_old_checkout(path):
-        raise ValueError("Select a Hugging Face snapshot outside the old AlpaSim checkouts.")
+        raise ValueError(
+            "Select a Hugging Face snapshot outside the old AlpaSim checkouts."
+        )
     path = path.resolve()
     config_path = path / "config.json"
     index = path / "model.safetensors.index.json"
@@ -128,10 +189,19 @@ def checkpoint_files(path):
     config = json.loads(config_path.read_text())
     if config.get("model_type") != "alpamayo2_edge":
         raise ValueError(f"Expected an official Alpamayo 2 Edge model at {path}")
-    weights = set(json.loads(index.read_text())["weight_map"].values()) if index.is_file() else {"model.safetensors"}
+    weights = (
+        set(json.loads(index.read_text())["weight_map"].values())
+        if index.is_file()
+        else {"model.safetensors"}
+    )
     if not weights or any(Path(name).name != name for name in weights):
         raise ValueError(f"Invalid Edge safetensors index {index}")
-    for name in weights | {"config.json", "tokenizer.json", "tokenizer_config.json", "processor_config.json"}:
+    for name in weights | {
+        "config.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "processor_config.json",
+    }:
         file = path / name
         if in_old_checkout(file) or not file.is_file() or file.stat().st_size == 0:
             raise ValueError(f"Missing or redirected Edge file {file}")
@@ -148,7 +218,11 @@ def cached_checkpoint(hub):
         if re.fullmatch(r"[0-9a-f]{40}", revision):
             candidates.append(snapshots / revision)
     if snapshots.is_dir() and not in_old_checkout(snapshots):
-        candidates.extend(sorted(p for p in snapshots.iterdir() if re.fullmatch(r"[0-9a-f]{40}", p.name)))
+        candidates.extend(
+            sorted(
+                p for p in snapshots.iterdir() if re.fullmatch(r"[0-9a-f]{40}", p.name)
+            )
+        )
     for path in dict.fromkeys(candidates):
         try:
             return checkpoint_files(path)
@@ -160,7 +234,9 @@ def cached_checkpoint(hub):
 def checkpoint_for_launch():
     state = inside_checkout(CHECKPOINT_STATE)
     if not state.is_file():
-        raise FileNotFoundError("Run setup_edge_host.py --build to select the official Edge checkpoint.")
+        raise FileNotFoundError(
+            "Run setup_edge_host.py --build to select the official Edge checkpoint."
+        )
     value = state.read_text().strip()
     if not value or not Path(value).is_absolute():
         raise ValueError(f"Invalid checkpoint path in {state}")
@@ -173,25 +249,54 @@ def scene_id(value):
 
 def launch(argv):
     if not argv or argv[0] not in {"rviz", "planner", "driver", "sim", "smoke"}:
-        print("Usage: edge_ros {rviz|planner|driver|sim [steps] [scene_id] [overrides...]|smoke}")
+        print(
+            "Usage: edge_ros {rviz|planner|driver|sim [steps] [scene_id] [overrides...]|smoke}"
+        )
         return 0 if argv and argv[0] in {"help", "--help", "-h"} else 2
     mode, *args = argv
     env = host_environment()
     if mode == "smoke":
-        cmd = [python_in(EDGE_ENV), "-I", "-u", str(inside_checkout(EDGE_PACKAGE / "edge_worker.py")),
-               "--checkpoint", str(checkpoint_for_launch()), "--smoke", *args]
+        cmd = [
+            python_in(EDGE_ENV),
+            "-I",
+            "-u",
+            str(inside_checkout(EDGE_PACKAGE / "edge_worker.py")),
+            "--checkpoint",
+            str(checkpoint_for_launch()),
+            "--smoke",
+            *args,
+        ]
     elif mode == "rviz":
         env = ros_environment(env, overlay=True)
-        cmd = ["ros2", "launch", "ego_vehicle_description", "display_sft_slow.launch.py", *args]
+        cmd = [
+            "ros2",
+            "launch",
+            "ego_vehicle_description",
+            "display_sft_slow.launch.py",
+            *args,
+        ]
     elif mode in {"planner", "driver"}:
         env = sim_environment(ros_environment(env, overlay=True))
         if mode == "planner":
-            cmd = [python_in(SIM_ENV), str(inside_checkout(EDGE_PACKAGE / "alpamayo2_edge_trajectory_planner.py")),
-                   "--checkpoint", str(checkpoint_for_launch()), "--worker-python", python_in(EDGE_ENV), *args]
+            cmd = [
+                python_in(SIM_ENV),
+                str(
+                    inside_checkout(
+                        EDGE_PACKAGE / "alpamayo2_edge_trajectory_planner.py"
+                    )
+                ),
+                "--checkpoint",
+                str(checkpoint_for_launch()),
+                "--worker-python",
+                python_in(EDGE_ENV),
+                *args,
+            ]
             if "--ros-args" not in args:
                 cmd.extend(("--ros-args", "-p", "use_sim_time:=true"))
         else:
-            driver = inside_checkout(ROOT / "src/driver/src/alpasim_driver/edge_external_driver.py")
+            driver = inside_checkout(
+                ROOT / "src/driver/src/alpasim_driver/edge_external_driver.py"
+            )
             config = inside_checkout(ROOT / "src/driver/configs/edge_external.yaml")
             cmd = [python_in(SIM_ENV), str(driver), "--config", str(config), *args]
     else:
@@ -199,17 +304,33 @@ def launch(argv):
         if steps <= 0:
             raise ValueError("Simulation steps must be positive.")
         scene = scene_id(args[1]) if len(args) >= 2 else DEFAULT_SCENE
-        for path in (ROOT / "data/nre-artifacts", ROOT / "src/runtime/edge_nav_data", ROOT / "src/grpc"):
+        for path in (
+            ROOT / "data/nre-artifacts",
+            ROOT / "src/runtime/edge_nav_data",
+            ROOT / "src/grpc",
+        ):
             inside_checkout(path)
         run_root = inside_checkout(ROOT / "runs")
         run_root.mkdir(exist_ok=True)
         run_dir = mkdtemp(prefix="edge-ros-", dir=run_root)
         print(f"Edge scene={scene} steps={steps} wizard_dir={run_dir}", flush=True)
-        cmd = [python_in(SIM_ENV), "-m", "alpasim_wizard", "deploy=local", "topology=1gpu",
-               "driver=edge_ros_external", "driver_source=external_static", "+exp/presets=edge_ros_slow",
-               "+ros2_sensors=surround_6cam", f"scenes.scene_ids=[{json.dumps(scene)}]",
-               f"runtime.simulation_config.n_sim_steps={steps}", f"wizard.log_dir={run_dir}",
-               f"hydra.run.dir={run_dir}/hydra", "eval.enabled=false", *args[2:]]
+        cmd = [
+            python_in(SIM_ENV),
+            "-m",
+            "alpasim_wizard",
+            "deploy=local",
+            "topology=1gpu",
+            "driver=edge_ros_external",
+            "driver_source=external_static",
+            "+exp/presets=edge_ros_slow",
+            "+ros2_sensors=surround_6cam",
+            f"scenes.scene_ids=[{json.dumps(scene)}]",
+            f"runtime.simulation_config.n_sim_steps={steps}",
+            f"wizard.log_dir={run_dir}",
+            f"hydra.run.dir={run_dir}/hydra",
+            "eval.enabled=false",
+            *args[2:],
+        ]
         env = sim_environment(env)
     os.chdir(ROOT)
     os.execvpe(cmd[0], cmd, env)

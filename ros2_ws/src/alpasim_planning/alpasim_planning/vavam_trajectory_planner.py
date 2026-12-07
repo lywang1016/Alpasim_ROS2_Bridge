@@ -160,9 +160,8 @@ import json
 import math
 import threading
 from collections import deque
-from typing import Optional
-
 from pathlib import Path
+from typing import Optional
 
 if __package__:
     from .workspace_layout import workspace_root
@@ -172,10 +171,7 @@ else:
 import numpy as np
 import rclpy
 import torch
-from alpasim_driver.models.base import (
-    DriveCommand,
-    PredictionInput,
-)
+from alpasim_driver.models.base import DriveCommand, PredictionInput
 from alpasim_driver.models.vam_model import VAMModel
 from alpasim_driver.rectification import (
     FthetaToPinholeRectifier,
@@ -183,23 +179,13 @@ from alpasim_driver.rectification import (
 )
 from alpasim_driver.schema import RectificationTargetConfig
 from alpasim_grpc.v0 import sensorsim_pb2
-from alpasim_msgs.msg import (
-    EgoTrajectory,
-    Route,
-    TrajectoryPoint,
-)
+from alpasim_msgs.msg import EgoTrajectory, Route, TrajectoryPoint
 from builtin_interfaces.msg import Duration
 from google.protobuf.json_format import ParseDict
 from rclpy.node import Node
-from rclpy.qos import (
-    DurabilityPolicy,
-    HistoryPolicy,
-    QoSProfile,
-    ReliabilityPolicy,
-)
+from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
-
 
 FRONT_WIDE_CAMERA_ID = "camera_front_wide_120fov"
 DEFAULT_CONTEXT_LENGTH = 8
@@ -208,54 +194,35 @@ DEFAULT_CONTEXT_LENGTH = 8
 def duration_from_seconds(value: float) -> Duration:
     """Convert non-negative seconds to a ROS Duration."""
     if value < 0.0:
-        raise ValueError(
-            "Duration value must be non-negative"
-        )
+        raise ValueError("Duration value must be non-negative")
 
-    total_nanoseconds = int(
-        round(value * 1_000_000_000.0)
-    )
+    total_nanoseconds = int(round(value * 1_000_000_000.0))
 
     message = Duration()
-    message.sec = int(
-        total_nanoseconds // 1_000_000_000
-    )
-    message.nanosec = int(
-        total_nanoseconds % 1_000_000_000
-    )
+    message.sec = int(total_nanoseconds // 1_000_000_000)
+    message.nanosec = int(total_nanoseconds % 1_000_000_000)
 
     return message
 
 
 def ros_time_to_microseconds(stamp) -> int:
     """Convert a builtin_interfaces/Time value to microseconds."""
-    return (
-        int(stamp.sec) * 1_000_000
-        + int(stamp.nanosec) // 1000
-    )
+    return int(stamp.sec) * 1_000_000 + int(stamp.nanosec) // 1000
 
 
 class VaVAMTrajectoryPlanner(Node):
     """Use ROS camera and Route observations to run VaVAM inference."""
 
     def __init__(self) -> None:
-        super().__init__(
-            "vavam_trajectory_planner"
-        )
+        super().__init__("vavam_trajectory_planner")
 
         self.declare_parameter(
             "checkpoint_path",
-            (
-                ".local/ros-models/vavam/"
-                "VAM_width_1024_pretrained_139k.pt"
-            ),
+            (".local/ros-models/vavam/" "VAM_width_1024_pretrained_139k.pt"),
         )
         self.declare_parameter(
             "tokenizer_path",
-            (
-                ".local/ros-models/vavam/"
-                "VQ_ds16_16384_llamagen_encoder.jit"
-            ),
+            (".local/ros-models/vavam/" "VQ_ds16_16384_llamagen_encoder.jit"),
         )
         self.declare_parameter(
             "device",
@@ -263,17 +230,11 @@ class VaVAMTrajectoryPlanner(Node):
         )
         self.declare_parameter(
             "camera_topic",
-            (
-                "/alpasim/camera/front_wide/"
-                "image"
-            ),
+            ("/alpasim/camera/front_wide/" "image"),
         )
         self.declare_parameter(
             "calibration_topic",
-            (
-                "/alpasim/camera/front_wide/"
-                "calibration"
-            ),
+            ("/alpasim/camera/front_wide/" "calibration"),
         )
         self.declare_parameter(
             "route_topic",
@@ -304,99 +265,43 @@ class VaVAMTrajectoryPlanner(Node):
             20.0,
         )
 
-        checkpoint_path = str(
-            self.get_parameter(
-                "checkpoint_path"
-            ).value
-        )
-        tokenizer_path = str(
-            self.get_parameter(
-                "tokenizer_path"
-            ).value
-        )
+        checkpoint_path = str(self.get_parameter("checkpoint_path").value)
+        tokenizer_path = str(self.get_parameter("tokenizer_path").value)
         if not Path(checkpoint_path).is_absolute():
             checkpoint_path = str(workspace_root().parent / checkpoint_path)
         if not Path(tokenizer_path).is_absolute():
             tokenizer_path = str(workspace_root().parent / tokenizer_path)
-        requested_device = str(
-            self.get_parameter("device").value
-        )
-        camera_topic = str(
-            self.get_parameter(
-                "camera_topic"
-            ).value
-        )
-        calibration_topic = str(
-            self.get_parameter(
-                "calibration_topic"
-            ).value
-        )
-        route_topic = str(
-            self.get_parameter("route_topic").value
-        )
-        output_topic = str(
-            self.get_parameter(
-                "output_topic"
-            ).value
-        )
-        inference_rate_hz = float(
-            self.get_parameter(
-                "inference_rate_hz"
-            ).value
-        )
-        self.context_length = int(
-            self.get_parameter(
-                "context_length"
-            ).value
-        )
+        requested_device = str(self.get_parameter("device").value)
+        camera_topic = str(self.get_parameter("camera_topic").value)
+        calibration_topic = str(self.get_parameter("calibration_topic").value)
+        route_topic = str(self.get_parameter("route_topic").value)
+        output_topic = str(self.get_parameter("output_topic").value)
+        inference_rate_hz = float(self.get_parameter("inference_rate_hz").value)
+        self.context_length = int(self.get_parameter("context_length").value)
         self.maximum_frame_gap_us = int(
-            float(
-                self.get_parameter(
-                    "maximum_frame_gap_s"
-                ).value
-            )
-            * 1_000_000
+            float(self.get_parameter("maximum_frame_gap_s").value) * 1_000_000
         )
 
         self.command_distance_threshold_m = float(
-            self.get_parameter(
-                "command_distance_threshold_m"
-            ).value
+            self.get_parameter("command_distance_threshold_m").value
         )
         self.minimum_lookahead_distance_m = float(
-            self.get_parameter(
-                "minimum_lookahead_distance_m"
-            ).value
+            self.get_parameter("minimum_lookahead_distance_m").value
         )
 
         if inference_rate_hz <= 0.0:
-            raise ValueError(
-                "inference_rate_hz must be positive"
-            )
+            raise ValueError("inference_rate_hz must be positive")
         if self.context_length <= 0:
-            raise ValueError(
-                "context_length must be positive"
-            )
+            raise ValueError("context_length must be positive")
         if self.maximum_frame_gap_us <= 0:
-            raise ValueError(
-                "maximum_frame_gap_s must be positive"
-            )
+            raise ValueError("maximum_frame_gap_s must be positive")
 
-        if (
-            requested_device == "cuda"
-            and not torch.cuda.is_available()
-        ):
-            raise RuntimeError(
-                "VaVAM requested CUDA, but CUDA is not available"
-            )
+        if requested_device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("VaVAM requested CUDA, but CUDA is not available")
 
-        self.device = torch.device(
-            requested_device
-        )
+        self.device = torch.device(requested_device)
 
-        self.get_logger().info(
-            "Loading VaVAM model; this may take a while"
-        )
+        self.get_logger().info("Loading VaVAM model; this may take a while")
 
         self.model = VAMModel(
             checkpoint_path=checkpoint_path,
@@ -406,13 +311,9 @@ class VaVAMTrajectoryPlanner(Node):
             context_length=self.context_length,
         )
 
-        self.get_logger().info(
-            "VaVAM model and tokenizer loaded successfully"
-        )
+        self.get_logger().info("VaVAM model and tokenizer loaded successfully")
 
-        self.last_input_resolution: Optional[
-            tuple[int, int]
-        ] = None
+        self.last_input_resolution: Optional[tuple[int, int]] = None
 
         image_qos = QoSProfile(
             reliability=ReliabilityPolicy.RELIABLE,
@@ -448,31 +349,25 @@ class VaVAMTrajectoryPlanner(Node):
             output_qos,
         )
 
-        self.camera_subscription = (
-            self.create_subscription(
-                Image,
-                camera_topic,
-                self.camera_callback,
-                image_qos,
-            )
+        self.camera_subscription = self.create_subscription(
+            Image,
+            camera_topic,
+            self.camera_callback,
+            image_qos,
         )
 
-        self.calibration_subscription = (
-            self.create_subscription(
-                String,
-                calibration_topic,
-                self.calibration_callback,
-                calibration_qos,
-            )
+        self.calibration_subscription = self.create_subscription(
+            String,
+            calibration_topic,
+            self.calibration_callback,
+            calibration_qos,
         )
 
-        self.route_subscription = (
-            self.create_subscription(
-                Route,
-                route_topic,
-                self.route_callback,
-                route_qos,
-            )
+        self.route_subscription = self.create_subscription(
+            Route,
+            route_topic,
+            self.route_callback,
+            route_qos,
         )
 
         # Camera callbacks keep filling this bounded history while model
@@ -486,23 +381,15 @@ class VaVAMTrajectoryPlanner(Node):
         self.latest_route: Optional[Route] = None
 
         self.camera_proto: Optional[
-            sensorsim_pb2
-            .AvailableCamerasReturn
-            .AvailableCamera
+            sensorsim_pb2.AvailableCamerasReturn.AvailableCamera
         ] = None
 
-        self.rectifier: Optional[
-            FthetaToPinholeRectifier
-        ] = None
-        self.rectifier_source_shape: Optional[
-            tuple[int, int]
-        ] = None
+        self.rectifier: Optional[FthetaToPinholeRectifier] = None
+        self.rectifier_source_shape: Optional[tuple[int, int]] = None
 
         self.inference_in_progress = False
         self.inference_count = 0
-        self.last_processed_image_timestamp_us: Optional[
-            int
-        ] = None
+        self.last_processed_image_timestamp_us: Optional[int] = None
 
         self.timer = self.create_timer(
             1.0 / inference_rate_hz,
@@ -530,19 +417,11 @@ class VaVAMTrajectoryPlanner(Node):
             return
 
         try:
-            calibration = json.loads(
-                message.data
-            )
+            calibration = json.loads(message.data)
 
-            available_camera_dict = calibration[
-                "available_camera"
-            ]
+            available_camera_dict = calibration["available_camera"]
 
-            camera_proto = (
-                sensorsim_pb2
-                .AvailableCamerasReturn
-                .AvailableCamera()
-            )
+            camera_proto = sensorsim_pb2.AvailableCamerasReturn.AvailableCamera()
 
             ParseDict(
                 available_camera_dict,
@@ -554,26 +433,16 @@ class VaVAMTrajectoryPlanner(Node):
             TypeError,
             ValueError,
         ) as exc:
+            self.get_logger().error(f"Could not parse camera calibration: {exc}")
+            return
+
+        if camera_proto.logical_id != FRONT_WIDE_CAMERA_ID:
             self.get_logger().error(
-                f"Could not parse camera calibration: {exc}"
+                "Unexpected calibration camera: " f"{camera_proto.logical_id!r}"
             )
             return
 
-        if (
-            camera_proto.logical_id
-            != FRONT_WIDE_CAMERA_ID
-        ):
-            self.get_logger().error(
-                "Unexpected calibration camera: "
-                f"{camera_proto.logical_id!r}"
-            )
-            return
-
-        camera_model = (
-            camera_proto.intrinsics.WhichOneof(
-                "camera_param"
-            )
-        )
+        camera_model = camera_proto.intrinsics.WhichOneof("camera_param")
 
         if camera_model != "ftheta_param":
             self.get_logger().error(
@@ -629,15 +498,12 @@ class VaVAMTrajectoryPlanner(Node):
 
         if height <= 0 or width <= 0:
             self.get_logger().warning(
-                "Ignoring front-wide image with invalid "
-                f"resolution {width}x{height}"
+                "Ignoring front-wide image with invalid " f"resolution {width}x{height}"
             )
             return
 
         bytes_per_pixel = 3
-        expected_row_bytes = (
-            width * bytes_per_pixel
-        )
+        expected_row_bytes = width * bytes_per_pixel
 
         if step < expected_row_bytes:
             self.get_logger().warning(
@@ -664,9 +530,7 @@ class VaVAMTrajectoryPlanner(Node):
 
         # ROS Image permits padding at the end of each row. First reshape
         # according to message.step, then remove any row padding.
-        image_rows = raw_data[
-            :required_size
-        ].reshape(
+        image_rows = raw_data[:required_size].reshape(
             height,
             step,
         )
@@ -690,10 +554,7 @@ class VaVAMTrajectoryPlanner(Node):
             height,
         )
 
-        if (
-            input_resolution
-            != self.last_input_resolution
-        ):
+        if input_resolution != self.last_input_resolution:
             self.get_logger().info(
                 "Received front-wide raw image: "
                 f"resolution={width}x{height}, "
@@ -703,26 +564,15 @@ class VaVAMTrajectoryPlanner(Node):
                 f"dtype={image_rgb.dtype}"
             )
 
-            self.last_input_resolution = (
-                input_resolution
-            )
+            self.last_input_resolution = input_resolution
 
-        image_timestamp_us = (
-            ros_time_to_microseconds(
-                message.header.stamp
-            )
-        )
+        image_timestamp_us = ros_time_to_microseconds(message.header.stamp)
 
         with self.image_history_lock:
             if self.image_history:
-                previous_timestamp_us = (
-                    self.image_history[-1][0]
-                )
+                previous_timestamp_us = self.image_history[-1][0]
 
-                if (
-                    image_timestamp_us
-                    < previous_timestamp_us
-                ):
+                if image_timestamp_us < previous_timestamp_us:
                     # A substantial timestamp rewind indicates that a new AlpaSim
                     # rollout has started while this ROS planner remained alive.
                     #
@@ -730,8 +580,7 @@ class VaVAMTrajectoryPlanner(Node):
                     # from the new rollout would be rejected forever as out-of-order
                     # frames because simulation time restarted at an earlier value.
                     timestamp_rewind_s = (
-                        previous_timestamp_us
-                        - image_timestamp_us
+                        previous_timestamp_us - image_timestamp_us
                     ) / 1_000_000.0
 
                     self.get_logger().info(
@@ -744,16 +593,11 @@ class VaVAMTrajectoryPlanner(Node):
 
                     self.image_history.clear()
 
-                    self.last_processed_image_timestamp_us = (
-                        None
-                    )
+                    self.last_processed_image_timestamp_us = None
 
                     self.inference_count = 0
 
-                elif (
-                    image_timestamp_us
-                    == previous_timestamp_us
-                ):
+                elif image_timestamp_us == previous_timestamp_us:
                     # Duplicate image from the current rollout.
                     return
 
@@ -771,8 +615,7 @@ class VaVAMTrajectoryPlanner(Node):
         """Store the latest base_link-frame model-input Route."""
         if message.frame_id != "base_link":
             self.get_logger().warning(
-                "Ignoring Route in unexpected frame "
-                f"{message.frame_id!r}"
+                "Ignoring Route in unexpected frame " f"{message.frame_id!r}"
             )
             return
 
@@ -786,23 +629,15 @@ class VaVAMTrajectoryPlanner(Node):
         if self.camera_proto is None:
             return False
 
-        source_height = int(
-            source_image.shape[0]
-        )
-        source_width = int(
-            source_image.shape[1]
-        )
+        source_height = int(source_image.shape[0])
+        source_width = int(source_image.shape[1])
 
         source_shape = (
             source_height,
             source_width,
         )
 
-        if (
-            self.rectifier is not None
-            and self.rectifier_source_shape
-            == source_shape
-        ):
+        if self.rectifier is not None and self.rectifier_source_shape == source_shape:
             return True
 
         target_config = RectificationTargetConfig(
@@ -841,23 +676,17 @@ class VaVAMTrajectoryPlanner(Node):
         )
 
         try:
-            self.rectifier = (
-                build_ftheta_rectifier_for_resolution(
-                    camera_proto=self.camera_proto,
-                    target_cfg=target_config,
-                    source_resolution_hw=source_shape,
-                )
+            self.rectifier = build_ftheta_rectifier_for_resolution(
+                camera_proto=self.camera_proto,
+                target_cfg=target_config,
+                source_resolution_hw=source_shape,
             )
         except (ValueError, RuntimeError) as exc:
-            self.get_logger().error(
-                f"Could not build image rectifier: {exc}"
-            )
+            self.get_logger().error(f"Could not build image rectifier: {exc}")
             self.rectifier = None
             return False
 
-        self.rectifier_source_shape = (
-            source_shape
-        )
+        self.rectifier_source_shape = source_shape
 
         self.get_logger().info(
             "Built front-wide rectifier: "
@@ -880,39 +709,24 @@ class VaVAMTrajectoryPlanner(Node):
             if not route_point.valid:
                 continue
 
-            x = float(
-                route_point.position.x
-            )
-            y = float(
-                route_point.position.y
-            )
+            x = float(route_point.position.x)
+            y = float(route_point.position.y)
 
             distance = math.hypot(x, y)
 
-            if (
-                distance
-                >= self.minimum_lookahead_distance_m
-            ):
+            if distance >= self.minimum_lookahead_distance_m:
                 target_point = route_point
                 break
 
         if target_point is None:
             return DriveCommand.STRAIGHT
 
-        lateral_displacement = float(
-            target_point.position.y
-        )
+        lateral_displacement = float(target_point.position.y)
 
-        if (
-            lateral_displacement
-            > self.command_distance_threshold_m
-        ):
+        if lateral_displacement > self.command_distance_threshold_m:
             return DriveCommand.LEFT
 
-        if (
-            lateral_displacement
-            < -self.command_distance_threshold_m
-        ):
+        if lateral_displacement < -self.command_distance_threshold_m:
             return DriveCommand.RIGHT
 
         return DriveCommand.STRAIGHT
@@ -932,13 +746,10 @@ class VaVAMTrajectoryPlanner(Node):
             return
 
         timestamps_us = [timestamp_us for timestamp_us, _ in frames]
-        frame_gaps_us = np.diff(
-            np.asarray(timestamps_us, dtype=np.int64)
-        )
+        frame_gaps_us = np.diff(np.asarray(timestamps_us, dtype=np.int64))
         if (
             len(frame_gaps_us) > 0
-            and int(frame_gaps_us.max())
-            > self.maximum_frame_gap_us
+            and int(frame_gaps_us.max()) > self.maximum_frame_gap_us
         ):
             self.get_logger().warning(
                 "Skipping VaVAM inference because the 8-frame history "
@@ -971,9 +782,7 @@ class VaVAMTrajectoryPlanner(Node):
 
             assert self.rectifier is not None
 
-            rectified_frames: list[
-                tuple[int, np.ndarray]
-            ] = []
+            rectified_frames: list[tuple[int, np.ndarray]] = []
 
             expected_rectified_shape = (
                 1080,
@@ -982,14 +791,9 @@ class VaVAMTrajectoryPlanner(Node):
             )
 
             for timestamp_us, image_rgb in frames:
-                rectified_rgb = self.rectifier.rectify(
-                    image_rgb
-                )
+                rectified_rgb = self.rectifier.rectify(image_rgb)
 
-                if (
-                    rectified_rgb.shape
-                    != expected_rectified_shape
-                ):
+                if rectified_rgb.shape != expected_rectified_shape:
                     raise ValueError(
                         "Unexpected rectified image shape: "
                         f"received={rectified_rgb.shape}, "
@@ -1003,9 +807,7 @@ class VaVAMTrajectoryPlanner(Node):
                         "expected=uint8"
                     )
 
-                rectified_rgb = np.ascontiguousarray(
-                    rectified_rgb
-                )
+                rectified_rgb = np.ascontiguousarray(rectified_rgb)
 
                 rectified_frames.append(
                     (
@@ -1017,18 +819,14 @@ class VaVAMTrajectoryPlanner(Node):
             command = self.determine_command()
 
             prediction_input = PredictionInput(
-                camera_images={
-                    FRONT_WIDE_CAMERA_ID: rectified_frames
-                },
+                camera_images={FRONT_WIDE_CAMERA_ID: rectified_frames},
                 command=command,
                 speed=10.0,
                 acceleration=0.0,
                 ego_pose_history=[],
             )
 
-            prediction = self.model.predict(
-                prediction_input
-            )
+            prediction = self.model.predict(prediction_input)
 
             self.publish_prediction(
                 prediction=prediction,
@@ -1036,14 +834,10 @@ class VaVAMTrajectoryPlanner(Node):
                 command=command,
             )
 
-            self.last_processed_image_timestamp_us = (
-                newest_timestamp_us
-            )
+            self.last_processed_image_timestamp_us = newest_timestamp_us
 
             if self.inference_count == 1:
-                history_span_s = (
-                    frames[-1][0] - frames[0][0]
-                ) / 1_000_000
+                history_span_s = (frames[-1][0] - frames[0][0]) / 1_000_000
                 self.get_logger().info(
                     "First VaVAM inference used temporal context: "
                     f"frames={len(frames)}, "
@@ -1052,8 +846,7 @@ class VaVAMTrajectoryPlanner(Node):
 
         except Exception as exc:
             self.get_logger().error(
-                "VaVAM inference failed: "
-                f"{type(exc).__name__}: {exc}"
+                "VaVAM inference failed: " f"{type(exc).__name__}: {exc}"
             )
         finally:
             self.inference_in_progress = False
@@ -1076,66 +869,39 @@ class VaVAMTrajectoryPlanner(Node):
 
         if trajectory_xy.shape != (6, 2):
             raise ValueError(
-                "VaVAM trajectory must have shape "
-                f"(6, 2), got {trajectory_xy.shape}"
+                "VaVAM trajectory must have shape " f"(6, 2), got {trajectory_xy.shape}"
             )
 
         if headings.shape != (6,):
             raise ValueError(
-                "VaVAM headings must have shape "
-                f"(6,), got {headings.shape}"
+                "VaVAM headings must have shape " f"(6,), got {headings.shape}"
             )
 
-        if not np.all(
-            np.isfinite(trajectory_xy)
-        ):
-            raise ValueError(
-                "VaVAM trajectory contains non-finite values"
-            )
+        if not np.all(np.isfinite(trajectory_xy)):
+            raise ValueError("VaVAM trajectory contains non-finite values")
 
-        if not np.all(
-            np.isfinite(headings)
-        ):
-            raise ValueError(
-                "VaVAM headings contain non-finite values"
-            )
+        if not np.all(np.isfinite(headings)):
+            raise ValueError("VaVAM headings contain non-finite values")
 
         message = EgoTrajectory()
 
-        message.reference_stamp.sec = int(
-            reference_timestamp_us
-            // 1_000_000
-        )
+        message.reference_stamp.sec = int(reference_timestamp_us // 1_000_000)
         message.reference_stamp.nanosec = int(
-            (
-                reference_timestamp_us
-                % 1_000_000
-            )
-            * 1000
+            (reference_timestamp_us % 1_000_000) * 1000
         )
 
         message.pose_frame_id = "base_link"
         message.dynamics_frame_id = "base_link"
 
-        message.source = (
-            EgoTrajectory.SOURCE_MODEL_PLANNING
-        )
+        message.source = EgoTrajectory.SOURCE_MODEL_PLANNING
         message.producer = "vavam_ros_planner"
         message.is_model_generated = True
         message.force_gt_active = False
 
         horizon_seconds = 3.0
 
-        message.requested_duration = (
-            duration_from_seconds(
-                horizon_seconds
-            )
-        )
-        message.actual_duration = (
-            duration_from_seconds(
-                horizon_seconds
-            )
-        )
+        message.requested_duration = duration_from_seconds(horizon_seconds)
+        message.actual_duration = duration_from_seconds(horizon_seconds)
 
         points: list[TrajectoryPoint] = []
 
@@ -1154,28 +920,16 @@ class VaVAMTrajectoryPlanner(Node):
 
             point = TrajectoryPoint()
 
-            point.time_from_reference = (
-                duration_from_seconds(
-                    time_seconds
-                )
-            )
+            point.time_from_reference = duration_from_seconds(time_seconds)
 
-            point.pose.position.x = float(
-                position_xy[0]
-            )
-            point.pose.position.y = float(
-                position_xy[1]
-            )
+            point.pose.position.x = float(position_xy[0])
+            point.pose.position.y = float(position_xy[1])
             point.pose.position.z = 0.0
 
             point.pose.orientation.x = 0.0
             point.pose.orientation.y = 0.0
-            point.pose.orientation.z = math.sin(
-                float(heading) / 2.0
-            )
-            point.pose.orientation.w = math.cos(
-                float(heading) / 2.0
-            )
+            point.pose.orientation.z = math.sin(float(heading) / 2.0)
+            point.pose.orientation.w = math.cos(float(heading) / 2.0)
 
             point.yaw = float(heading)
 
@@ -1187,10 +941,7 @@ class VaVAMTrajectoryPlanner(Node):
 
         self.inference_count += 1
 
-        if (
-            self.inference_count == 1
-            or self.inference_count % 5 == 0
-        ):
+        if self.inference_count == 1 or self.inference_count % 5 == 0:
             self.get_logger().info(
                 "Published VaVAM trajectory: "
                 f"count={self.inference_count}, "
@@ -1202,7 +953,6 @@ class VaVAMTrajectoryPlanner(Node):
             )
 
 
-
 def main(args=None) -> None:
     rclpy.init(args=args)
     node = VaVAMTrajectoryPlanner()
@@ -1212,10 +962,7 @@ def main(args=None) -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        if (
-            node.inference_thread is not None
-            and node.inference_thread.is_alive()
-        ):
+        if node.inference_thread is not None and node.inference_thread.is_alive():
             node.inference_thread.join(timeout=5.0)
         node.destroy_node()
         rclpy.shutdown()

@@ -9,12 +9,9 @@ The exported model directory is self-contained and contains no training data.
 from __future__ import annotations
 
 import argparse
-from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 import json
 import math
 import os
-from pathlib import Path
 import queue
 import shutil
 import subprocess
@@ -24,6 +21,9 @@ import threading
 import time
 import tomllib
 import traceback
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 
 PROTOCOL = "cosmos_flow_request_v1"
@@ -537,12 +537,12 @@ class FrozenPolicy:
             raise ValueError("Inference weights were not completely frozen")
 
     def infer(self, payload):
+        import numpy as np
         from PIL import Image
-        from sft_alpamayo.prompts import build_messages
         from sft_alpamayo.expert_conditioning import generate_condition
         from sft_alpamayo.expert_full_eval import sampled_actions
+        from sft_alpamayo.prompts import build_messages
         from sft_alpamayo.trajectory import integrate_actions
-        import numpy as np
 
         expected = [(camera, offset) for offset in OFFSETS for camera in CAMERAS]
         if [(f["camera"], f["offset_ns"]) for f in payload["images"]] != expected:
@@ -721,7 +721,7 @@ class ModelWorker:
             for line in self.process.stdout:
                 if line.startswith(WIRE):
                     try:
-                        self.messages.put(json.loads(line[len(WIRE) :]))
+                        self.messages.put(json.loads(line.removeprefix(WIRE)))
                     except ValueError as error:
                         self.messages.put({"status": "error", "error": str(error)})
                 elif line.strip():
@@ -770,12 +770,12 @@ class ModelWorker:
 
 def ros_main(args, ros_args):
     import rclpy
-    from rclpy.node import Node
-    from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
-    from sensor_msgs.msg import Image as ImageMessage
-    from std_msgs.msg import String
     from alpasim_msgs.msg import EgoTrajectory, TrajectoryPoint
     from PIL import Image
+    from rclpy.node import Node
+    from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+    from sensor_msgs.msg import Image as ImageMessage
+    from std_msgs.msg import String
 
     rclpy.init(args=ros_args)
 
