@@ -1,0 +1,14 @@
+# @package _global_
+# Ground-truth planner with the ordinary external trajectory driver.
+defaults:
+  - edge_ros_slow
+  - _self_
+
+wizard:
+  external_services:
+    driver: ["172.18.0.1:6789"]
+
+runtime:
+  simulation_config:
+    send_recording_ground_truth: true
+    realtime_factor: 1.0

@@ -50,6 +50,7 @@ from alpasim_grpc.v0.egodriver_pb2 import (
     DriveSessionCloseRequest,
     DriveSessionRequest,
     GroundTruthRequest,
+    NavigationInstruction,
     RolloutCameraImage,
     RolloutEgoTrajectory,
     Route,
@@ -909,6 +910,20 @@ class EgoDriverService(EgodriverServiceServicer):
         ):
             session.add_dynamic_state(pose.timestamp_us, dynamic_state)
 
+        return Empty()
+
+    @async_log_call
+    async def submit_navigation(
+        self, request: NavigationInstruction, context: grpc.aio.ServicerContext
+    ) -> Empty:
+        """Acknowledge navigation for models driven by routes or ROS trajectories."""
+        if request.session_uuid not in self._sessions:
+            await context.abort(grpc.StatusCode.NOT_FOUND, "Unknown driver session")
+        logger.debug(
+            "Navigation received for session %s: %s",
+            request.session_uuid,
+            request.instruction_text,
+        )
         return Empty()
 
     @async_log_call
