@@ -267,8 +267,20 @@ def launch(argv, *, policy="edge"):
             print(
                 "Usage: bash ros2_ws/scripts/ros_sim "
                 "rviz | planner {edge,gt} [options] | driver | sim [steps [scene]] | "
-                "report [directory] [--official ASL] | check | smoke"
+                "report [directory] [--official ASL] | cleanup [--apply] | check | smoke"
             )
+            return 0
+        if argv[0] == "cleanup":
+            from ros_docker import cleanup
+
+            if argv[1:] not in ([], ["--apply"]):
+                raise ValueError(
+                    "Usage: bash ros2_ws/scripts/ros_sim cleanup [--apply]"
+                )
+            try:
+                cleanup(ROOT, host_environment(), apply=bool(argv[1:]))
+            except subprocess.TimeoutExpired as exc:
+                raise ValueError("Docker CLI timed out. Check docker info.") from exc
             return 0
         if argv[0] == "planner":
             if len(argv) < 2 or argv[1] not in ("edge", "gt"):
@@ -407,7 +419,9 @@ def launch(argv, *, policy="edge"):
             "eval.enabled=false",
             *args[2:],
         ]
-        env = sim_environment(env)
+        from ros_docker import run_wizard
+
+        return run_wizard(cmd, ROOT, sim_environment(env), run_dir)
     os.chdir(ROOT)
     locks = ()
     if mode == "planner" and not set(args).intersection({"--help", "-h"}):

@@ -4,7 +4,7 @@ wizard:
   run_sim_services: ["renderer", "physics", "trafficsim", "controller", "runtime"]
   timeout: 10800
   external_services:
-    driver: ["172.18.0.1:6791"]
+    driver: ["host.docker.internal:6791"]
 runtime:
   endpoints:
     driver:

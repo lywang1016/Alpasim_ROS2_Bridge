@@ -40,13 +40,32 @@ Edge 优先复用官方 Hugging Face 缓存里完整的 snapshot。升级时从�
 
 ### 两种输入怎样进入同一个 driver
 
-- planner 进程在 `.local/` 持有与 ROS 域对应的文件锁。进程退出即释放。仿真启动时读取正在运行的 planner，driver 在每个会话开始时再次读取并固定本轮策略，监听地址为 `172.18.0.1:6791`（容器访问宿主机的默认地址）。未找到活动 planner 时，`sim` 会直接退出。
+- planner 进程在 `.local/` 持有与 ROS 域对应的文件锁。进程退出即释放。仿真启动时读取正在运行的 planner，driver 在每个会话开始时再次读取并固定本轮策略，runtime 连接的地址为 `host.docker.internal:6791`（容器访问宿主机的默认地址）。未找到活动 planner 时，`sim` 会直接退出。
 - 两个预设都在预热结束、首个闭环控制步之前用最近的已执行位姿同步车速、横摆角速度和执行器状态，清除 MPC 求解器的旧初值。第一步立即跟踪 planner 输出，后续保留闭环动态。此行为由预设在容器内自动启用，不需要在 shell 配置环境变量。
 
 - 两者使用 2.2 秒预热、六路相机、记录路线、10 Hz 控制、零规划延迟和非线性 MPC。相机按 `ros_step_6cam` 请求 1900 × 1080，渲染宽度随标定变化。老的 `surround_6cam` 继续供其他流程使用。
 - Edge 从 ROS 六路图像中取 22 帧，使用 20 个历史位姿和按时间匹配的 V5 导航文本。当前曝光必须和规划时刻对齐。历史只取目标时刻及之前最近的曝光，容差最多 100 ms。默认一次生成 6 条候选，第一步用首条，之后按 `CLOSEST_LATERAL` 和前一条计划比较。控制周期和 6.4 秒预测窗口相互独立。
 - GT 模式下 runtime 把记录的未来位姿转换到当前真实车体坐标系，通过 `submit_recording_ground_truth` 传给公共 driver。`gt_step_planner.py` 在同一请求内读取并重采样。默认 64 点，片尾只取还存在的整步，禁止向后外推。GT 只提供参考轨迹，实际运动经过同一个 MPC 和仿真动力学，允许有跟踪误差。要看原始记录请查看参考轨迹。
 - Edge 模式关闭记录真值 RPC 并拒绝误送的真值。两个 planner 都向 `/alpasim/planning/ego/trajectory` 发布 `base_link` 系下从 0.1 秒开始的点。driver 校验生产者、请求号和时刻，补上当前点并变换到仿真坐标系。过期响应会被丢弃，默认 240 秒超时后报错。切勿同时启动两个 driver。旧采集脚本和旧 GT 节点保留。
+
+### Docker 子网选择和回收
+
+每轮 `sim` 结束后，启动器只尝试回收该轮已退出的 Compose 容器及其空闲 bridge 网络。正在运行、仍有连接或归属不清的项目会跳过。
+Runtime 通过 Compose 的 `host-gateway` 映射访问 `host.docker.internal:6791`，无需固定某个仿真网桥的 IP。
+
+`ros_sim sim` 在每次启动 GT 或 Edge 前读取本机 Docker 网络、IPv4 接口和所有路由表。它避开已占用的私网段和非默认路由，从剩余空间中选一个 `/24`（空间紧张时用 `/28`），写入本次 `docker-compose.yaml` 的 `microservices_network.ipam.config`。这可以绕过 Docker 自动地址池耗尽的问题，无需修改 Docker 守护进程配置。启动时检查 `ROS Compose subnet` 日志即可看到所用网段。
+
+以下命令仅用于回收旧的仿真网络。先预览，需要时再执行第二行。`Eligible 0` 表示没有符合清理条件的项目。
+
+```bash
+bash ros2_ws/scripts/ros_sim cleanup
+bash ros2_ws/scripts/ros_sim cleanup --apply
+```
+
+清理只匹配本地 `runs/edge-ros-*` 和 `runs/gt-ros-*` 下启动器创建的 Compose 项目。
+清理会移除已退出容器的可写层及其 Docker 日志。镜像、卷和磁盘上的 `runs/` 文件（含 ASL、轨迹、报告）会保留。
+无需停止主机的 RViz、planner、driver。
+若提示 `No free private`，请检查 `ip -4 route show table all`、VPN 路由和 `docker network ls`。
 
 ### 更换场景和规划选项
 
@@ -172,7 +191,7 @@ GT 回放的四终端启动命令见上文。`alpasim_planning` 还提供 `synth
 | --- | --- |
 | 权重下载返回 401 或 403 | 确认账号已获模型和 NuRec 访问权限，使用 `setup_edge_host.py --build --login` 登录。显式设置的 `HF_TOKEN` 会优先使用。 |
 | 系统 Python 缺 `catkin_pkg`、`rclpy` 或 `colcon_core` | 检查 Ubuntu 的 Jazzy 和 colcon 安装，使用 `/usr/bin/python3.12 -Es ros2_ws/scripts/setup_edge_host.py --build`。 |
-| planner 一直停在 `EDGE_READY` | 查看 driver 是否监听 `6791`、Wizard 是否启动成功、Docker 内能否访问配置的宿主机地址。默认 driver 地址为 `172.18.0.1:6791`。 |
+| planner 一直停在 `EDGE_READY` | 查看 driver 是否监听 `6791`、Wizard 是否启动成功、Docker 内能否访问配置的宿主机地址。默认 driver 地址为 `host.docker.internal:6791`。 |
 | 提示缺图像帧 | 确认场景实际提供六路相机，检查图像时间戳、桥接吞吐量和 `ros_step_6cam` 预设。 |
 | GT 回放报 `submit_navigation` 未实现 | 关闭旧的普通外部 driver，使用 `bash ros2_ws/scripts/ros_sim driver` 并检查启动时显示 `planner=auto`。 |
 | 模型在运行但 RViz 只有旧布局 | 核对源码 `my_config.rviz` 后重建 `ego_vehicle_description`，让启动器读到更新的安装副本。 |

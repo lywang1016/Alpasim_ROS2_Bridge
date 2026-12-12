@@ -147,20 +147,13 @@ class DockerComposeDeployment:
             ret["working_dir"] = container.workdir
         # if container.environments:
         #     ret["environment"] = container.environments
-        environments = list(
-            container.environments or []
-        )
+        environments = list(container.environments or [])
 
         if container.name == "runtime":
-            environments.append(
-                "ALPASIM_ROS_BRIDGE_HOST="
-                "host.docker.internal"
-            )
+            environments.append("ALPASIM_ROS_BRIDGE_HOST=host.docker.internal")
 
             if not use_host_network:
-                ret["extra_hosts"] = [
-                    "host.docker.internal:host-gateway"
-                ]
+                ret["extra_hosts"] = ["host.docker.internal:host-gateway"]
 
         if environments:
             ret["environment"] = environments
@@ -249,6 +242,12 @@ class DockerComposeDeployment:
         # Write to file
         filename = "docker-compose.yaml"
         log_dir = Path(self.context.cfg.wizard.log_dir)
+        subnet = os.environ.get("ALPASIM_ROS_SUBNET")
+        if subnet and os.environ.get("COMPOSE_PROJECT_NAME") == log_dir.name:
+            compose["networks"]["microservices_network"]["ipam"] = {
+                "config": [{"subnet": subnet}]
+            }
+            logger.info("ROS Compose subnet: %s", subnet)
         logger.info("Writing docker compose YAML to %s/%s", log_dir, filename)
         os.makedirs(log_dir, exist_ok=True)
         write_yaml(compose, str(log_dir / filename))
