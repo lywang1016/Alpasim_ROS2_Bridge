@@ -1,0 +1,11 @@
+# @package _global_
+# Match AlpaSim's 6cam_1080 requests. Decoded width depends on the scene.
+runtime:
+  simulation_config:
+    cameras:
+      - {logical_id: camera_front_wide_120fov, height: 1080, width: 1900, frame_interval_us: 100000, shutter_duration_us: 30000}
+      - {logical_id: camera_front_tele_30fov, height: 1080, width: 1900, frame_interval_us: 100000, shutter_duration_us: 30000}
+      - {logical_id: camera_cross_left_120fov, height: 1080, width: 1900, frame_interval_us: 100000, shutter_duration_us: 30000}
+      - {logical_id: camera_cross_right_120fov, height: 1080, width: 1900, frame_interval_us: 100000, shutter_duration_us: 30000}
+      - {logical_id: camera_rear_left_70fov, height: 1080, width: 1900, frame_interval_us: 100000, shutter_duration_us: 30000}
+      - {logical_id: camera_rear_right_70fov, height: 1080, width: 1900, frame_interval_us: 100000, shutter_duration_us: 30000}

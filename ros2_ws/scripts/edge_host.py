@@ -247,15 +247,35 @@ def scene_id(value):
     return f"clipgt-{UUID(value.removeprefix('clipgt-'))}"
 
 
-def launch(argv):
-    if not argv or argv[0] not in {"rviz", "planner", "driver", "sim", "smoke"}:
-        print(
-            "Usage: edge_ros {rviz|planner|driver|sim [steps] [scene_id] [overrides...]|smoke}"
-        )
+def launch(argv, *, policy="edge"):
+    if policy not in {"edge", "gt"}:
+        raise ValueError("Unknown planner")
+    allowed = {"rviz", "planner", "driver", "sim", "report", "check"}
+    if policy == "edge":
+        allowed.add("smoke")
+    if not argv or argv[0] not in allowed:
+        print(f"Usage: {policy}_ros " + "|".join(sorted(allowed)) + " [options]")
         return 0 if argv and argv[0] in {"help", "--help", "-h"} else 2
     mode, *args = argv
     env = host_environment()
-    if mode == "smoke":
+    if mode == "check":
+        env = sim_environment(ros_environment(env, overlay=True))
+        cmd = [
+            python_in(SIM_ENV),
+            str(inside_checkout(SCRIPTS / "verify_edge_host.py")),
+            str(ROOT),
+            str(WS),
+            scene_id(args[0]) if args else DEFAULT_SCENE,
+        ]
+    elif mode == "report":
+        env = sim_environment(env)
+        cmd = [
+            python_in(SIM_ENV),
+            str(inside_checkout(SCRIPTS / "ros_step_report.py")),
+            policy,
+            *args,
+        ]
+    elif mode == "smoke":
         cmd = [
             python_in(EDGE_ENV),
             "-I",
@@ -277,7 +297,17 @@ def launch(argv):
         ]
     elif mode in {"planner", "driver"}:
         env = sim_environment(ros_environment(env, overlay=True))
-        if mode == "planner":
+        if mode == "planner" and policy == "gt":
+            cmd = [
+                python_in(SIM_ENV),
+                "-s",
+                "-u",
+                str(inside_checkout(EDGE_PACKAGE / "gt_step_planner.py")),
+                *args,
+            ]
+            if "--ros-args" not in args:
+                cmd.extend(("--ros-args", "-p", "use_sim_time:=true"))
+        elif mode == "planner":
             cmd = [
                 python_in(SIM_ENV),
                 str(
@@ -298,7 +328,15 @@ def launch(argv):
                 ROOT / "src/driver/src/alpasim_driver/edge_external_driver.py"
             )
             config = inside_checkout(ROOT / "src/driver/configs/edge_external.yaml")
-            cmd = [python_in(SIM_ENV), str(driver), "--config", str(config), *args]
+            cmd = [
+                python_in(SIM_ENV),
+                str(driver),
+                "--config",
+                str(config),
+                "--planner",
+                policy,
+                *args,
+            ]
     else:
         steps = int(args[0]) if args else 200
         if steps <= 0:
@@ -312,8 +350,8 @@ def launch(argv):
             inside_checkout(path)
         run_root = inside_checkout(ROOT / "runs")
         run_root.mkdir(exist_ok=True)
-        run_dir = mkdtemp(prefix="edge-ros-", dir=run_root)
-        print(f"Edge scene={scene} steps={steps} wizard_dir={run_dir}", flush=True)
+        run_dir = mkdtemp(prefix=f"{policy}-ros-", dir=run_root)
+        print(f"{policy} scene={scene} steps={steps} wizard_dir={run_dir}", flush=True)
         cmd = [
             python_in(SIM_ENV),
             "-m",
@@ -322,8 +360,9 @@ def launch(argv):
             "topology=1gpu",
             "driver=edge_ros_external",
             "driver_source=external_static",
-            "+exp/presets=edge_ros_slow",
-            "+ros2_sensors=surround_6cam",
+            "controller=nonlinear",
+            "+exp/presets=" + ("gt_replay" if policy == "gt" else "edge_ros_slow"),
+            "+ros2_sensors=ros_step_6cam",
             f"scenes.scene_ids=[{json.dumps(scene)}]",
             f"runtime.simulation_config.n_sim_steps={steps}",
             f"wizard.log_dir={run_dir}",

@@ -17,9 +17,11 @@ import numpy as np
 
 if __package__:
     from . import edge_observations as obs
+    from . import ros_step as step
     from .workspace_layout import workspace_root
 else:
     import edge_observations as obs
+    import ros_step as step
     from workspace_layout import workspace_root
 
 
@@ -55,7 +57,7 @@ class NavigationInbox:
 
 
 class Worker:
-    def __init__(self, python, checkpoint):
+    def __init__(self, python, checkpoint, deterministic=False):
         env = os.environ.copy()
         for name in (
             "PYTHONPATH",
@@ -77,6 +79,7 @@ class Worker:
                     str(worker),
                     "--checkpoint",
                     str(checkpoint),
+                    *(["--deterministic"] if deterministic else []),
                     "--fd",
                     str(child.fileno()),
                 ],
@@ -133,10 +136,6 @@ class Worker:
                 self.process.wait()
         self.stream.close()
         self.sock.close()
-
-
-def stamp(dst, ns):
-    dst.sec, dst.nanosec = divmod(int(ns), 1_000_000_000)
 
 
 def select_result(result, count, req, previous_plan):
@@ -200,35 +199,61 @@ def ensure_selection_runtime(argv):
     os.execv("/bin/bash", ["/bin/bash", str(launcher), "planner", *argv])
 
 
-def make_message(req, values, Trajectory, Point):
-    msg = Trajectory()
-    anchor = req["anchor_ns"]
-    stamp(msg.reference_stamp, anchor)
-    msg.pose_frame_id = msg.dynamics_frame_id = "base_link"
-    msg.source = Trajectory.SOURCE_MODEL_PLANNING
-    msg.producer = obs.POLICY + "/" + req["request_id"]
-    msg.is_model_generated, msg.force_gt_active = True, False
-    stamp(msg.actual_duration, 64 * obs.TICK)
-    stamp(msg.requested_duration, 64 * obs.TICK)
-    for i in range(64):
-        pt = Point()
-        offset = (i + 1) * obs.TICK
-        stamp(pt.time_from_reference, offset)
-        stamp(pt.stamp, anchor + offset)
-        for vec, key in [
-            (pt.pose.position, "xyz"),
-            (pt.linear_velocity, "vel"),
-            (pt.linear_acceleration, "acc"),
-        ]:
-            vec.x, vec.y, vec.z = map(float, values[key][i])
-        q = pt.pose.orientation
-        q.x, q.y, q.z, q.w = map(float, values["quat"][i])
-        pt.yaw, pt.speed = float(values["yaw"][i]), float(values["speed"][i])
-        pt.yaw_rate, pt.yaw_acceleration = float(values["yaw_rate"][i]), float(
-            values["yaw_acc"][i]
-        )
-        msg.points.append(pt)
-    return msg
+def model_history(states, anchor):
+    """Use the checkout's float32 geometry as in the official Edge driver."""
+    from alpasim_utils.geometry import Trajectory
+
+    history = sorted(
+        (r for r in states if r["stamp_ns"] <= anchor), key=lambda r: r["stamp_ns"]
+    )
+    times = np.array([v["stamp_ns"] // 1000 for v in history], dtype=np.uint64)
+    target = np.array(
+        [anchor // 1000 - int(i * 0.1 * 1_000_000) for i in range(19, -1, -1)],
+        dtype=np.uint64,
+    )
+    if not len(times) or times[0] > target[0] or times[-1] != target[-1]:
+        raise ValueError("Missing exact anchor or insufficient ego history")
+    first = max(0, int(np.searchsorted(times, target[0], side="right")) - 1)
+    if np.any(np.diff(times[first:]) > 150_000):
+        raise ValueError("Ego history gap")
+    path = Trajectory(
+        times,
+        np.asarray([r["position"] for r in history], np.float32),
+        np.asarray([r["quaternion"] for r in history], np.float32),
+    )
+    sampled = path.interpolate(target)
+    local = sampled.transform(sampled.last_pose.inverse())
+    if hasattr(local, "rotation_matrices"):
+        rotations = local.rotation_matrices().copy()
+    else:
+        # Earlier utils_rs wheels expose the same XYZW values directly.
+        from scipy.spatial.transform import Rotation
+
+        rotations = Rotation.from_quat(local.quaternions).as_matrix().astype(np.float32)
+    return local.positions.copy(), rotations
+
+
+def model_frames(images, anchor, tolerance_ns):
+    """Wait for the current exposures before taking the causal 21-tick context."""
+    from bisect import bisect_right
+
+    frames = []
+    for camera, (alias, _) in obs.CAMERAS.items():
+        stamps = sorted(t for t in images[camera] if t <= anchor)[-21:]
+        if not stamps or stamps[-1] != anchor:
+            raise obs.ObservationPending(
+                f"Waiting for {alias} at the exact drive time {anchor}"
+            )
+        offsets = (-20, -10, -5, -1, 0) if camera in (1, 6) else (-10, -1, 0)
+        for k in offsets:
+            target = anchor + k * obs.TICK
+            j = bisect_right(stamps, target) - 1
+            if j < 0 or target - stamps[j] > tolerance_ns:
+                raise obs.ObservationPending(
+                    f"Missing causal {alias} exposure for {target}"
+                )
+            frames.append((camera, stamps[j], images[camera][stamps[j]]))
+    return frames
 
 
 def run(args, ros_args):
@@ -249,7 +274,7 @@ def run(args, ros_args):
             self.cv = threading.Condition()
             self.pool = ThreadPoolExecutor(max_workers=1)
             self.images = {cam: {} for cam in obs.CAMERAS}
-            self.session = self.busy = self.origin = None
+            self.session = self.busy = None
             self.last_selected_plan = None
             self.last_seq = 0
             self.closing = False
@@ -259,17 +284,15 @@ def run(args, ros_args):
                 reliability=ReliabilityPolicy.RELIABLE,
                 durability=DurabilityPolicy.TRANSIENT_LOCAL,
             )
-            self.out = self.create_publisher(
-                EgoTrajectory, "/alpasim/planning/ego/trajectory", reliable
-            )
+            self.out = self.create_publisher(EgoTrajectory, step.TRAJECTORY, reliable)
             self.errors = self.create_publisher(
-                String, "/alpasim/edge/response", reliable
+                String, step.STEP + "response", reliable
             )
             self.create_subscription(
-                String, "/alpasim/edge/session", self.on_session, latched
+                String, step.STEP + "session", self.on_session, latched
             )
             self.create_subscription(
-                String, "/alpasim/edge/request", self.on_request, reliable
+                String, step.STEP + "request", self.on_request, reliable
             )
             if navigation_source == "official":
                 from alpasim_msgs.msg import NavigationInstruction
@@ -307,7 +330,7 @@ def run(args, ros_args):
 
         def on_session(self, msg):
             event = json.loads(msg.data)
-            if event.get("protocol") != obs.PROTOCOL:
+            if event.get("protocol") != step.PROTOCOL or event.get("planner") != "edge":
                 return
             sid = event["session_uuid"]
             with self.cv:
@@ -319,7 +342,6 @@ def run(args, ros_args):
                     return
                 self.images = {cam: {} for cam in obs.CAMERAS}
                 self.last_seq = 0
-                self.origin = None
                 self.last_selected_plan = None
                 self.busy = None
                 self.cv.notify_all()
@@ -339,9 +361,11 @@ def run(args, ros_args):
             req = {}
             try:
                 req = json.loads(msg.data)
-                if req.get("protocol") != obs.PROTOCOL:
+                if req.get("protocol") != step.PROTOCOL or req.get("planner") != "edge":
                     return
                 with self.cv:
+                    if "recording_rig_us" in req:
+                        raise ValueError("Edge must never receive replay poses")
                     if req["session_uuid"] != self.session:
                         raise ValueError("Session mismatch; start Edge before Wizard")
                     if req["sequence"] <= self.last_seq:
@@ -358,7 +382,7 @@ def run(args, ros_args):
             start = time.monotonic()
             try:
                 anchor = req["anchor_ns"]
-                xyz, rotations = obs.ego_history(req["ego_states"], anchor)
+                xyz, rotations = model_history(req["ego_states"], anchor)
                 if navigation_source == "geometry":
                     nav, source = obs.navigation(req["route"], anchor, args.nav_text)
                 with self.cv:
@@ -375,7 +399,7 @@ def run(args, ros_args):
                                         "Edge requires nonempty runtime navigation text for this step"
                                     )
                                 source = "runtime_instruction"
-                            frames = obs.select_images(
+                            frames = model_frames(
                                 self.images,
                                 anchor,
                                 round(args.image_tolerance_ms * 1e6),
@@ -386,16 +410,14 @@ def run(args, ros_args):
                             if remain <= 0:
                                 raise
                             self.cv.wait(remain)
-                    if self.origin is None:
-                        self.origin = min(
-                            anchor - 20 * obs.TICK,
-                            min(f[1] for f in frames),
-                            min(s["stamp_ns"] for s in req["ego_states"]),
-                        )
-                    origin = self.origin
                 ids = np.asarray([f[0] for f in frames], np.int64)
-                us = np.asarray([(f[1] - origin) // 1000 for f in frames], np.int64)
-                rgb = np.stack([obs.rgb_image(m, c) for c, _, m in frames])
+                us = np.asarray([f[1] // 1000 for f in frames], np.int64)
+                rgb = [obs.rgb_image(m, c) for c, _, m in frames]
+                sizes = [list(img.shape[:2]) for img in rgb]
+                if req["sequence"] == 1:
+                    self.get_logger().info(
+                        f"frame_hw={sorted(set(map(tuple, sizes)))} seed_base={args.seed}"
+                    )
                 self.get_logger().info(
                     f"request={req['sequence']} t0_ns={anchor} nav[{source}]={nav!r} "
                     f"cameras=6 frames={len(frames)} history={len(xyz)}"
@@ -405,19 +427,26 @@ def run(args, ros_args):
                     shm
                     if shm.is_dir()
                     and os.access(shm, os.W_OK)
-                    and shutil.disk_usage(shm).free > rgb.nbytes * 2
+                    and shutil.disk_usage(shm).free > sum(img.nbytes for img in rgb) * 2
                     else None
                 )
                 with tempfile.TemporaryDirectory(
                     dir=tmp, prefix="alpamayo2-edge-"
                 ) as d:
                     path = str(Path(d) / "observation.npz")
-                    np.savez(path, rgb=rgb, ids=ids, us=us, xyz=xyz, rot=rotations)
+                    np.savez(
+                        path,
+                        ids=ids,
+                        us=us,
+                        xyz=xyz,
+                        rot=rotations,
+                        **{f"frame_{k}": img for k, img in enumerate(rgb)},
+                    )
                     query = dict(
                         request_id=req["request_id"],
                         input=path,
                         scene_id=req["scene_id"],
-                        t0_us=(anchor - origin) // 1000,
+                        t0_us=anchor // 1000,
                         navigation=nav,
                         candidates=args.candidates,
                         official_sampling=True,
@@ -441,12 +470,34 @@ def run(args, ros_args):
                     values = obs.trajectory_values(
                         trajectory, orientation, xyz, rotations
                     )
-                    message = make_message(req, values, EgoTrajectory, TrajectoryPoint)
+                    message = step.make_message(
+                        req, values, EgoTrajectory, TrajectoryPoint
+                    )
+                    summary = step.candidate_stats(result)
+                    trace = step.record_plan(
+                        req,
+                        values,
+                        nav=nav,
+                        nav_source=source,
+                        seed=query["seed"],
+                        selected=int(selected),
+                        checkpoint=args.checkpoint.name,
+                        candidate_horizons_s=[0.1, 1, 2, 3, 6.4],
+                        candidates=summary,
+                        cameras=ids.tolist(),
+                        capture_us=us.tolist(),
+                        frame_hw=sizes,
+                        history_xyz=xyz.tolist(),
+                    )
+                    if req["sequence"] == 1:
+                        self.get_logger().info(f"Edge trace={trace}")
                     self.busy = None
                     self.out.publish(message)
                     self.last_selected_plan = plan
                 self.get_logger().info(
                     f"published request={req['sequence']} selected={selected+1}/{args.candidates} "
+                    f"yaw3_deg={summary[selected]['yaw_deg'][3]:+.1f} travel3_m={summary[selected]['travel_m'][3]:.2f} "
+                    f"all_yaw3_deg={[v['yaw_deg'][3] for v in summary]} "
                     f"points=64 span=6.4s wall_s={time.monotonic()-start:.2f}"
                 )
             except Exception as exc:
@@ -468,7 +519,7 @@ def run(args, ros_args):
 
     node = worker = None
     try:
-        worker = Worker(args.worker_python, args.checkpoint)
+        worker = Worker(args.worker_python, args.checkpoint, args.seed is not None)
         node = Planner(worker)
         node.get_logger().info(
             f"EDGE_READY gpu={worker.ready['gpu']} local={worker.ready['checkpoint']} "
@@ -508,7 +559,7 @@ def main(argv=None):
     parser.add_argument(
         "--seed", type=int, help="Optional base seed for controlled comparisons"
     )
-    parser.add_argument("--image-tolerance-ms", type=float, default=40.0)
+    parser.add_argument("--image-tolerance-ms", type=float, default=100.0)
     parser.add_argument("--image-wait-s", type=float, default=20.0)
     parser.add_argument("--inference-timeout-s", type=float, default=180.0)
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -532,13 +583,12 @@ def main(argv=None):
             "--navigation-source official takes its text from the runtime; omit --nav-text"
         )
     if not (
-        0 <= args.image_tolerance_ms < 50
+        0 <= args.image_tolerance_ms <= 100
         and args.image_wait_s > 0
         and args.inference_timeout_s > 0
     ):
-        parser.error("check image tolerance [0,50) ms and positive wall-time timeouts")
-    if args.candidates > 1:
-        ensure_selection_runtime(argv)
+        parser.error("check image tolerance [0,100] ms and positive wall-time timeouts")
+    ensure_selection_runtime(argv)
     run(args, argv[pos:])
 
 

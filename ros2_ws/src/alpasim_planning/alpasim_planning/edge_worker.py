@@ -25,9 +25,27 @@ def prepare_sample(arrays, request):
     import torch
     from alpamayo2_edge.sample import CAMERA_PIXEL_BOUNDS, validate_sample
 
-    frames = (
-        torch.from_numpy(arrays["rgb"]).permute(0, 3, 1, 2).contiguous().unsqueeze(1)
-    )
+    if "rgb" in arrays:
+        frames = (
+            torch.from_numpy(arrays["rgb"])
+            .permute(0, 3, 1, 2)
+            .contiguous()
+            .unsqueeze(1)
+        )
+    else:
+        from torchvision.transforms.functional import InterpolationMode, resize
+
+        images = []
+        for i in range(len(arrays["ids"])):
+            frame = torch.from_numpy(arrays[f"frame_{i}"]).permute(2, 0, 1)
+            if images and frame.shape != images[0].shape:
+                frame = resize(
+                    frame,
+                    list(images[0].shape[1:]),
+                    interpolation=InterpolationMode.BICUBIC,
+                )
+            images.append(frame)
+        frames = torch.stack(images).unsqueeze(1).contiguous()
     sample = {
         "image_frames": frames,
         "camera_indices": torch.from_numpy(arrays["ids"]),
@@ -94,7 +112,7 @@ class Edge:
                 torch.manual_seed(request["seed"])
                 torch.cuda.manual_seed_all(request["seed"])
             with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-                xyz, rot, _, _ = self.model.sample_trajectories_from_data(
+                xyz, rot, _, extra = self.model.sample_trajectories_from_data(
                     prepared,
                     num_traj_sets=1,
                     num_traj_samples=k,
@@ -105,15 +123,20 @@ class Edge:
             validate_predictions(xyz, rot, 1, k)
             xyz = xyz[0, 0].detach().float().cpu().numpy()
             rot = rot[0, 0].detach().float().cpu().numpy()
+            cot = [
+                str(extra["cot"][0, 0, j]) if "cot" in extra else None for j in range(k)
+            ]
             if k == 1:
                 return {
                     "xyz": xyz[0].tolist(),
                     "rot": rot[0].tolist(),
                     "selected": 0,
                     "candidates": 1,
+                    "cot": cot,
                 }
             return {
                 "candidate_xyz": xyz.tolist(),
+                "cot": cot,
                 "candidate_rot": rot.tolist(),
                 "candidates": k,
             }
@@ -179,7 +202,18 @@ def main():
     mode.add_argument("--smoke", action="store_true")
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--candidates", type=int, choices=(1, 6), default=6)
+    parser.add_argument("--deterministic", action="store_true")
     args = parser.parse_args()
+    if args.deterministic:
+        os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
+        import torch
+
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
+        torch.backends.cudnn.allow_tf32 = True
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.set_float32_matmul_precision("high")
+        torch.use_deterministic_algorithms(True)
     checkpoint = args.checkpoint.expanduser().resolve()
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     if args.smoke:

@@ -1,24 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Request-matched ROS driver for a slow external policy, one rollout at a time.
+"""External ROS step server shared by Edge and recorded-trajectory replay.
 
-This module is a separate gRPC entry point. The ordinary external-trajectory
-driver, its buffer and its configuration are not imported or changed.
+Keep the historical filename for existing launchers and installation checks.
+A planner is explicitly bound at startup. No response crosses request boundaries.
 """
 
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import math
-from pathlib import Path
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
-PROTOCOL = "alpamayo2_edge_request_v1"
-POLICY = "alpamayo2_edge"
+PROTOCOL = "alpasim_ros_step_v2"
+PRODUCER = {"edge": "alpamayo2_edge", "gt": "ground_truth_replay"}
+TICK_US = 100_000
 LOG = logging.getLogger(__name__)
 
 
@@ -31,7 +32,9 @@ class RequestBroker:
             self.result = None
             self.error = None
 
-    def __init__(self):
+    def __init__(self, planner="edge"):
+        self.planner = planner
+        self.producer = PRODUCER[planner]
         self.condition = threading.Condition()
         self.session = None
         self.pending = None
@@ -63,6 +66,7 @@ class RequestBroker:
             self.sequence += 1
             request = {
                 "protocol": PROTOCOL,
+                "planner": self.planner,
                 "session_uuid": session,
                 "request_id": uuid.uuid4().hex,
                 "sequence": self.sequence,
@@ -79,7 +83,7 @@ class RequestBroker:
             p = pending.request
             if (
                 self.session != p["session_uuid"]
-                or token != f"{POLICY}/{p['request_id']}"
+                or token != f"{self.producer}/{p['request_id']}"
                 or anchor_ns != p["anchor_ns"]
                 or pending.result is not None
                 or pending.error
@@ -95,7 +99,10 @@ class RequestBroker:
             if pending is None:
                 return
             req = pending.request
-            if token == f"{POLICY}/{req['request_id']}" and anchor_ns == req["anchor_ns"]:
+            if (
+                token == f"{self.producer}/{req['request_id']}"
+                and anchor_ns == req["anchor_ns"]
+            ):
                 self.fail({**req, "error": str(error)})
 
     def fail(self, message):
@@ -123,12 +130,14 @@ class RequestBroker:
                 self.pending = None
                 self.condition.notify_all()
 
-    def wait(self, timeout, active=lambda: True):
+    def wait(self, timeout, active=lambda: True, *, request_id=None):
         deadline = time.monotonic() + timeout
         with self.condition:
             pending = self.pending
-            if pending is None:
-                raise RuntimeError("No active request")
+            if pending is None or (
+                request_id is not None and pending.request["request_id"] != request_id
+            ):
+                raise RuntimeError("No matching active request")
             try:
                 while pending.result is None and pending.error is None:
                     if not active():
@@ -171,29 +180,42 @@ def ego_observations(request):
     return result
 
 
-def checked_points(message):
-    """Validate the entire 6.4 s base_link prediction before releasing the runtime."""
-    anchor = int(message.reference_stamp.sec) * 10**9 + int(message.reference_stamp.nanosec)
-    if (message.pose_frame_id != "base_link" or message.dynamics_frame_id != "base_link"
-            or not message.is_model_generated or message.force_gt_active or message.source != 2
-            or len(message.points) != 64):
-        raise ValueError("Expected 64 Edge poses in base_link")
+def checked_points(message, planner="edge"):
+    """Allow a short recording tail only for the explicitly selected GT planner."""
+    anchor = int(message.reference_stamp.sec) * 10**9 + int(
+        message.reference_stamp.nanosec
+    )
+    if (
+        message.pose_frame_id != "base_link"
+        or message.dynamics_frame_id != "base_link"
+        or message.force_gt_active
+        or message.source != {"edge": 2, "gt": 1}[planner]
+        or bool(message.is_model_generated) != (planner == "edge")
+        or not (1 <= len(message.points) <= 64)
+        or (planner == "edge" and len(message.points) != 64)
+    ):
+        raise ValueError(f"Invalid {planner} source, length or base_link frame")
     rows = []
     for i, point in enumerate(message.points, 1):
-        offset = point.time_from_reference.sec * 10**9 + point.time_from_reference.nanosec
+        offset = (
+            point.time_from_reference.sec * 10**9 + point.time_from_reference.nanosec
+        )
         stamp = point.stamp.sec * 10**9 + point.stamp.nanosec
         if offset != i * 100_000_000 or stamp != anchor + offset:
-            raise ValueError("Invalid 10 Hz Edge trajectory timestamps")
+            raise ValueError("Invalid 10 Hz trajectory timestamps")
         p, q = point.pose.position, point.pose.orientation
         row = [p.x, p.y, p.z, q.x, q.y, q.z, q.w]
-        if not all(math.isfinite(v) for v in row) or abs(sum(v*v for v in row[3:]) - 1) > 0.01:
-            raise ValueError("Invalid Edge trajectory pose")
+        if (
+            not all(math.isfinite(v) for v in row)
+            or abs(sum(v * v for v in row[3:]) - 1) > 0.01
+        ):
+            raise ValueError("Invalid trajectory pose")
         rows.append(row)
     return anchor, rows
 
 
 def global_trajectory(common, anchor, time_now_us, points):
-    """Compose all Edge SE(3) poses with the observation anchor exactly once."""
+    """Compose all planner SE(3) poses with the observation anchor exactly once."""
     import numpy as np
     from scipy.spatial.transform import Rotation
 
@@ -210,8 +232,35 @@ def global_trajectory(common, anchor, time_now_us, points):
         step = traj.poses.add()
         step.timestamp_us = int(time_now_us) + i * 100_000
         step.pose.vec.x, step.pose.vec.y, step.pose.vec.z = map(float, p)
-        step.pose.quat.x, step.pose.quat.y, step.pose.quat.z, step.pose.quat.w = map(float, q)
+        step.pose.quat.x, step.pose.quat.y, step.pose.quat.z, step.pose.quat.w = map(
+            float, q
+        )
     return traj
+
+
+def recording_packet(request):
+    """The runtime already expresses these recorded poses in the physical rig at t0."""
+    import bisect
+
+    packet = request.ground_truth
+    t = int(packet.timestamp_us)
+    poses = packet.trajectory.poses
+    stamps = [int(p.timestamp_us) for p in poses]
+    if not stamps or any(b <= a for a, b in zip(stamps, stamps[1:])):
+        raise ValueError("Empty or unordered recording")
+    lo = max(bisect.bisect_right(stamps, t) - 1, 0)
+    hi = bisect.bisect_left(stamps, t + 64 * TICK_US) + 1
+    rows = []
+    for p in poses[lo:hi]:
+        q = p.pose.quat
+        rows.append([int(p.timestamp_us) - t, *vector(p.pose.vec), q.x, q.y, q.z, q.w])
+    if (
+        rows[0][0] > 0
+        or rows[-1][0] < TICK_US
+        or not all(math.isfinite(x) for row in rows for x in row)
+    ):
+        raise ValueError("GT must cover t0 and the next tick with finite positions")
+    return t * 1000, rows
 
 
 def navigation_message(request, message_type):
@@ -224,54 +273,55 @@ def navigation_message(request, message_type):
     return message
 
 
-def make_service(config, publish_request, publish_session, broker, publish_navigation=None):
+def make_service(
+    config, publish_request, publish_session, broker, publish_navigation=None
+):
     import grpc
     from alpasim_grpc import API_VERSION_MESSAGE
-    from alpasim_grpc.v0 import common_pb2 as common, egodriver_pb2 as ego
+    from alpasim_grpc.v0 import common_pb2 as common
+    from alpasim_grpc.v0 import egodriver_pb2 as ego
     from alpasim_grpc.v0.egodriver_pb2_grpc import EgodriverServiceServicer
 
-    class EdgeDriverService(EgodriverServiceServicer):
+    class RosStepService(EgodriverServiceServicer):
         def __init__(self):
             self.lock = threading.Lock()
             self.history = {}
             self.route = None
             self.scene = ""
+            self.recording = None
 
         def start_session(self, request, context):
-            try:
-                broker.start(request.session_uuid)
-            except ValueError as error:
-                context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(error))
             with self.lock:
+                try:
+                    broker.start(request.session_uuid)
+                except ValueError as error:
+                    context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(error))
                 self.history.clear()
-                self.route = None
+                self.route = self.recording = None
                 self.scene = request.debug_info.scene_id
-            publish_session(
-                {
-                    "protocol": PROTOCOL,
-                    "event": "start",
-                    "session_uuid": request.session_uuid,
-                    "scene_id": self.scene,
-                }
-            )
+                self._notify("start", request.session_uuid)
             return common.SessionRequestStatus()
 
-        def close_session(self, request, context):
-            try:
-                broker.close(request.session_uuid)
-            except ValueError as error:
-                context.abort(grpc.StatusCode.NOT_FOUND, str(error))
+        def _notify(self, event, sid):
             publish_session(
-                {
-                    "protocol": PROTOCOL,
-                    "event": "close",
-                    "session_uuid": request.session_uuid,
-                    "scene_id": self.scene,
-                }
+                dict(
+                    protocol=PROTOCOL,
+                    planner=broker.planner,
+                    event=event,
+                    session_uuid=sid,
+                    scene_id=self.scene,
+                )
             )
+
+        def close_session(self, request, context):
             with self.lock:
+                try:
+                    broker.close(request.session_uuid)
+                except ValueError as error:
+                    context.abort(grpc.StatusCode.NOT_FOUND, str(error))
                 self.history.clear()
-                self.route = None
+                self.route = self.recording = None
+                self._notify("close", request.session_uuid)
             return common.Empty()
 
         def _session(self, request, context):
@@ -288,6 +338,7 @@ def make_service(config, publish_request, publish_session, broker, publish_navig
             try:
                 rows = ego_observations(request)
                 with self.lock:
+                    self._session(request, context)
                     for row in rows:
                         self.history[row["stamp_ns"]] = row
                     if self.history:
@@ -302,13 +353,16 @@ def make_service(config, publish_request, publish_session, broker, publish_navig
         def submit_navigation(self, request, context):
             self._session(request, context)
             if publish_navigation is None:
-                context.abort(grpc.StatusCode.FAILED_PRECONDITION, "No ROS navigation publisher")
+                context.abort(
+                    grpc.StatusCode.FAILED_PRECONDITION, "No ROS navigation publisher"
+                )
             publish_navigation(request)
             return common.Empty()
 
         def submit_route(self, request, context):
             self._session(request, context)
             with self.lock:
+                self._session(request, context)
                 self.route = {
                     "stamp_ns": int(request.route.timestamp_us) * 1000,
                     "points": [
@@ -321,15 +375,33 @@ def make_service(config, publish_request, publish_session, broker, publish_navig
 
         def submit_recording_ground_truth(self, request, context):
             self._session(request, context)
-            # Deliberately do not retain or forward future recording GT.
+            if broker.planner != "gt":
+                context.abort(
+                    grpc.StatusCode.FAILED_PRECONDITION,
+                    "Edge mode refuses recording GT. Match driver and sim commands.",
+                )
+            try:
+                packet = recording_packet(request)
+            except ValueError as exc:
+                context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(exc))
+            with self.lock:
+                self._session(request, context)
+                self.recording = packet
             return common.Empty()
 
         def drive(self, request, context):
             self._session(request, context)
             anchor_ns = int(request.time_now_us) * 1000
             with self.lock:
+                self._session(request, context)
                 history = [v for t, v in sorted(self.history.items()) if t <= anchor_ns]
                 route = self.route
+                packet, self.recording = self.recording, None
+            if broker.planner == "gt" and (packet is None or packet[0] != anchor_ns):
+                context.abort(
+                    grpc.StatusCode.FAILED_PRECONDITION,
+                    "No matching GT packet for this tick. Start gt_ros sim.",
+                )
             if not history or history[-1]["stamp_ns"] != anchor_ns:
                 context.abort(
                     grpc.StatusCode.FAILED_PRECONDITION,
@@ -352,10 +424,14 @@ def make_service(config, publish_request, publish_session, broker, publish_navig
                     ),
                     "time_query_us": int(request.time_query_us),
                 }
+                if broker.planner == "gt":
+                    payload["recording_rig_us"] = packet[1]
                 publish_request(payload)
                 start = time.monotonic()
                 points = broker.wait(
-                    float(config["request_timeout_s"]), context.is_active
+                    float(config["request_timeout_s"]),
+                    context.is_active,
+                    request_id=pending["request_id"],
                 )
                 LOG.info(
                     "request=%s sim_us=%d inference_wait=%.3fs",
@@ -388,39 +464,40 @@ def make_service(config, publish_request, publish_session, broker, publish_navig
 
         def get_version(self, request, context):
             return common.VersionId(
-                version_id="alpamayo2-edge-ros-v1",
+                version_id=f"ros-step-v2-{broker.planner}",
                 grpc_api_version=API_VERSION_MESSAGE,
             )
 
-    return EdgeDriverService()
+    return RosStepService()
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--planner", choices=tuple(PRODUCER), default="edge")
     args = parser.parse_args(argv)
     from omegaconf import OmegaConf
 
     config = OmegaConf.to_container(OmegaConf.load(args.config), resolve=True)
-    if float(config["request_timeout_s"]) <= 0:
+    if not 0 < float(config["request_timeout_s"]) < math.inf:
         raise ValueError("request_timeout_s must be positive")
     import grpc
     import rclpy
-    from alpasim_msgs.msg import EgoTrajectory, NavigationInstruction
     from alpasim_grpc.v0 import egodriver_pb2
     from alpasim_grpc.v0.egodriver_pb2_grpc import (
         add_EgodriverServiceServicer_to_server,
     )
+    from alpasim_msgs.msg import EgoTrajectory, NavigationInstruction
     from rclpy.node import Node
+    from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
     from rclpy.signals import SignalHandlerOptions
-    from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
-    from std_msgs.msg import String, Bool
+    from std_msgs.msg import Bool, String
 
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
     )
     rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
-    node = Node("alpamayo2_edge_driver")
+    node = Node("alpasim_ros_step_driver")
     reliable = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
     latched = QoSProfile(
         depth=1,
@@ -431,11 +508,18 @@ def main(argv=None):
     navigation = node.create_publisher(
         NavigationInstruction, "/alpasim/route/model_navigation_text", reliable
     )
-    if "submit_navigation" not in egodriver_pb2.DESCRIPTOR.services_by_name["EgodriverService"].methods_by_name:
-        LOG.warning("Installed alpasim_grpc bindings lack submit_navigation. Rebuild src/grpc before using runtime navigation.")
+    if (
+        "submit_navigation"
+        not in egodriver_pb2.DESCRIPTOR.services_by_name[
+            "EgodriverService"
+        ].methods_by_name
+    ):
+        LOG.warning(
+            "Installed alpasim_grpc bindings lack submit_navigation. Rebuild src/grpc before using runtime navigation."
+        )
     sessions = node.create_publisher(String, config["session_topic"], latched)
     alive = node.create_publisher(Bool, "/alpasim/simulation/clip_active", latched)
-    broker = RequestBroker()
+    broker = RequestBroker(args.planner)
 
     def publish(pub, payload):
         message = String()
@@ -447,14 +531,16 @@ def main(argv=None):
         alive.publish(Bool(data=payload["event"] == "start"))
 
     def trajectory(message):
-        if not message.producer.startswith(POLICY + "/"):
+        if not message.producer.startswith(broker.producer + "/"):
             return
         try:
-            anchor, points = checked_points(message)
+            anchor, points = checked_points(message, broker.planner)
             if not broker.accept(message.producer, anchor, points):
                 LOG.debug("Ignored unmatched policy result")
         except ValueError as error:
-            anchor = message.reference_stamp.sec * 10**9 + message.reference_stamp.nanosec
+            anchor = (
+                message.reference_stamp.sec * 10**9 + message.reference_stamp.nanosec
+            )
             broker.reject_trajectory(message.producer, anchor, error)
             LOG.warning("Rejected trajectory: %s", error)
 
@@ -478,12 +564,18 @@ def main(argv=None):
     thread = threading.Thread(target=executor.spin, daemon=True)
     thread.start()
     service = make_service(
-        config, lambda p: publish(requests, p), session_event, broker,
-        lambda request: navigation.publish(navigation_message(request, NavigationInstruction)),
+        config,
+        lambda p: publish(requests, p),
+        session_event,
+        broker,
+        lambda request: navigation.publish(
+            navigation_message(request, NavigationInstruction)
+        ),
     )
     server = grpc.server(
         ThreadPoolExecutor(max_workers=8),
         options=[
+            ("grpc.so_reuseport", 0),
             ("grpc.max_receive_message_length", 64 * 1024 * 1024),
             ("grpc.max_send_message_length", 64 * 1024 * 1024),
         ],
@@ -494,7 +586,8 @@ def main(argv=None):
         raise RuntimeError(f"Cannot bind {address}")
     server.start()
     LOG.info(
-        "Dedicated slow driver on %s; timeout=%ss; no old-trajectory or GT fallback",
+        "ROS_STEP_READY planner=%s address=%s timeout=%ss",
+        args.planner,
         address,
         config["request_timeout_s"],
     )

@@ -26,8 +26,16 @@ def main(sim, ws, scene):
             )
     sys.path.insert(0, str(sim / "src/driver/src/alpasim_driver"))
     sys.path.insert(0, str(ws / "src/alpasim_planning/alpasim_planning"))
-    from alpamayo2_edge_trajectory_planner import NavigationInbox, select_result
-    from edge_external_driver import navigation_message
+    from alpamayo2_edge_trajectory_planner import (
+        NavigationInbox,
+        model_history,
+        select_result,
+    )
+    from alpasim_msgs.msg import EgoTrajectory, TrajectoryPoint
+    from edge_external_driver import PROTOCOL, checked_points, navigation_message
+    from gt_step_planner import replay
+    from ros_step import PROTOCOL as STEP_PROTOCOL
+    from ros_step import make_message
 
     assert (
         "submit_navigation"
@@ -80,6 +88,38 @@ def main(sim, ws, scene):
     _, _, second, _ = select_result(output, 6, request(1_100_000_000, 1), previous)
     assert second == 4
 
+    assert PROTOCOL == STEP_PROTOCOL
+    anchor = 3_000_000_000
+    history = [
+        dict(
+            stamp_ns=anchor + (i - 19) * 100_000_000,
+            position=[float(i), 0, 0],
+            quaternion=[0.0, 0.0, 0.0, 1.0],
+        )
+        for i in range(20)
+    ]
+    hist_xyz, hist_rot = model_history(history, anchor)
+    np.testing.assert_allclose(hist_xyz[-1], [0, 0, 0], atol=1e-4)
+    np.testing.assert_allclose(hist_xyz[0], [-19, 0, 0], atol=1e-4)
+    np.testing.assert_allclose(hist_rot[-1], np.eye(3), atol=1e-4)
+    packet = dict(
+        planner="gt",
+        anchor_ns=anchor,
+        request_id="test",
+        protocol=PROTOCOL,
+        recording_rig_us=[[100000 * i, float(i), 0, 0, 0, 0, 0, 1] for i in range(65)],
+    )
+    values = replay(packet)
+    packet.pop("recording_rig_us")
+    for name in ("gt", "edge"):
+        message = make_message(
+            {**packet, "planner": name}, values, EgoTrajectory, TrajectoryPoint
+        )
+        received = deserialize_message(serialize_message(message), EgoTrajectory)
+        at, rows = checked_points(received, name)
+        assert at == anchor and len(rows) == 64
+        np.testing.assert_allclose(rows[-1], [64, 0, 0, 0, 0, 0, 1], atol=1e-5)
+    print("Verified history and both 64-point ROS message round trips.")
     root = sim / "src/runtime/edge_nav_data/v5_anonymized"
     paths = find_route_indices(root, {scene})
     if scene in paths:

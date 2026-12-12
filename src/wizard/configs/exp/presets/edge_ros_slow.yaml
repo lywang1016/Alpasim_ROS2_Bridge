@@ -21,14 +21,15 @@ runtime:
     n_rollouts: 1
     n_sim_steps: 200
     control_timestep_us: 100000
-    pose_reporting_interval_us: 100000
+    pose_reporting_interval_us: 0
+    route_generator_type: RECORDED
     realtime_factor: 0.0
     planner_delay_us: 0
     assert_zero_decision_delay: true
-    force_gt_duration_us: 2500000
+    force_gt_duration_us: 2200000
     skip_driver_during_force_gt: true
     send_recording_ground_truth: false
-    # Six camera definitions come from +ros2_sensors=surround_6cam.
+    # Six camera definitions come from +ros2_sensors=ros_step_6cam.
 
 # The fork already bind-mounts src at /repo/src. Resolve these bindings and the
 # patched Python sources in that mount even if the base image contains wheels.
