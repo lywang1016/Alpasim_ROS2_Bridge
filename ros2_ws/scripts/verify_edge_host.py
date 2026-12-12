@@ -1,7 +1,9 @@
 """Offline installation check using the host's real generated ROS, protobuf and geometry types."""
 
+import os
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 from alpasim_grpc.v0 import egodriver_pb2, logging_pb2
@@ -15,6 +17,31 @@ from alpasim_runtime.nav_route import (
 from alpasim_utils.geometry import Trajectory
 from alpasim_utils.nav_route import find_route_indices
 from rclpy.serialization import deserialize_message, serialize_message
+
+
+def verify_switch():
+    from edge_external_driver import RequestBroker
+    from ros_planner_registry import current, register
+
+    with TemporaryDirectory() as directory:
+        broker = RequestBroker("auto", resolver=lambda: current(directory))
+        for planner in ("gt", "edge"):
+            fds = register(directory, planner)
+            try:
+                broker.start("verify")
+                assert broker.planner == planner
+                broker.close("verify")
+            finally:
+                for fd in fds:
+                    os.close(fd)
+            try:
+                current(directory)
+            except ValueError:
+                continue
+            raise RuntimeError("A stopped planner was still selected")
+    print(
+        "Verified one driver switching GT to Edge and ignoring inactive planner locks."
+    )
 
 
 def main(sim, ws, scene):
@@ -36,6 +63,8 @@ def main(sim, ws, scene):
     from gt_step_planner import replay
     from ros_step import PROTOCOL as STEP_PROTOCOL
     from ros_step import make_message
+
+    verify_switch()
 
     assert (
         "submit_navigation"

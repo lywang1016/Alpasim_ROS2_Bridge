@@ -123,6 +123,8 @@ def read_asl(path):
     inv_box = None
     info = {}
     images = {}
+    sizes = {}
+    motion = {}
     for e in entries(path):
         tag = e.WhichOneof("log_entry")
         if tag is None:
@@ -130,6 +132,11 @@ def read_asl(path):
         x = getattr(e, tag)
         if tag == "rollout_metadata":
             meta = x.session_metadata
+            sizes = {
+                a.actor_id: (a.aabb.size_x, a.aabb.size_y)
+                for a in x.actor_definitions.actor_aabb
+                if 0 < a.aabb.size_x < math.inf and 0 < a.aabb.size_y < math.inf
+            }
             session = meta.session_uuid
             scene = getattr(meta, "scene_id", "")
             box = pose(x.transform_ego_coords_rig_to_aabb)
@@ -170,6 +177,13 @@ def read_asl(path):
                     if p.timestamp_us == end
                 ),
                 None,
+            )
+            dynamics = x.state.state
+            motion[t] = dict(
+                vx_mps=dynamics.linear_velocity.x,
+                vy_mps=dynamics.linear_velocity.y,
+                yaw_rate_deg_s=math.degrees(dynamics.angular_velocity.z),
+                ax_mps2=dynamics.linear_acceleration.x,
             )
             control[t, end] = (
                 pose(x.state.pose),
@@ -230,8 +244,60 @@ def read_asl(path):
             "",
         )
     info.update(scene=scene, session=session)
+    lo = min(decisions)
+    info["handoff_motion"] = motion.get(lo)
+    info["footprints_2d"] = footprint_report(actors, sizes, lo, max(decisions) + TICK)
     info["pre_drive_camera_bytes"] = images
     return info, nav, actors, ego, est, control, state, decisions, gt
+
+
+def rectangles_overlap(a, dims_a, b, dims_b):
+    """Separating-axis test on upright boxes centered at the logged AABB poses."""
+
+    def axes(m):
+        angle = math.atan2(m[1, 0], m[0, 0])
+        c, s = math.cos(angle), math.sin(angle)
+        return np.array([[c, s], [-s, c]])
+
+    delta_xy = b[:2, 3] - a[:2, 3]
+    if math.hypot(*delta_xy) * 2 >= math.hypot(*dims_a) + math.hypot(*dims_b):
+        return False
+    u, v = axes(a), axes(b)
+    directions = np.vstack((u, v))
+    width = np.abs(directions @ u.T) @ dims_a + np.abs(directions @ v.T) @ dims_b
+    return bool(np.all(2 * np.abs(directions @ delta_xy) < width - 1e-6))
+
+
+def footprint_report(actors, sizes, start, end):
+    """Diagnostic only. No height filter, interpolation, contact or fault labels."""
+    pairs = frames = missing = 0
+    hits = {}
+    for t, frame in sorted(actors.items()):
+        if t < start or t > end:
+            continue
+        car = frame.get("EGO")
+        if car is None or "EGO" not in sizes:
+            continue
+        frames += 1
+        for actor, m in frame.items():
+            if actor == "EGO":
+                continue
+            if m is None or actor not in sizes:
+                missing += 1
+                continue
+            pairs += 1
+            if rectangles_overlap(car, sizes["EGO"], m, sizes[actor]):
+                hit = hits.setdefault(
+                    actor, dict(first_us=t, first_s=(t - start) / 1e6, frames=0)
+                )
+                hit["frames"] += 1
+                hit["last_us"] = t
+    return dict(
+        ego_frames=frames,
+        pairs=pairs,
+        missing_pairs=missing,
+        overlaps=hits if pairs else None,
+    )
 
 
 def close_actors(a, actor_map):
@@ -265,7 +331,7 @@ def report(path, root, *, native=False):
             a = pose(poses.get(t))
         target = pose(poses.get(end))
         out = poses_at(x.trajectory, t, a)
-        origin, ref, forced = control.get((t, end), (None, None, None))
+        origin, ref, coerce = control.get((t, end), (None, None, None))
         local = planar(relative(origin, target))
         ctrl = planar(ref)
         actual = planar(relative(ego.get(t), ego.get(end)))
@@ -306,7 +372,7 @@ def report(path, root, *, native=False):
             reference=ctrl,
             ctrl_return=returned,
             realized=actual,
-            forced=forced,
+            coerce_dynamic_state=coerce,
             actual_speed_mps=round(math.hypot(*actual[:2]) * 10, 4) if actual else None,
             nearby=close_actors(ego.get(t), actors.get(t, {})),
             gt_offset=planar(relative(ego.get(t), gt.get(t))),
@@ -348,7 +414,27 @@ def report(path, root, *, native=False):
     def net(series):
         return planar(relative(series.get(lo), series.get(hi)))
 
+    first = rows[0]
+    before = control.get((lo - TICK, lo))
+    prior = None
+    if before:
+        origin, ref, sync = before
+        prior = dict(
+            reference=planar(ref),
+            ctrl_return=planar(relative(origin, state.get(lo))),
+            realized=planar(relative(ego.get(lo - TICK), ego.get(lo))),
+            coerce_dynamic_state=sync,
+        )
+    first_error = first["reference_realized_error"]
     info.update(
+        last_warmup_step=prior,
+        first_step=dict(
+            coerce_dynamic_state=first["coerce_dynamic_state"],
+            reference=first["reference"],
+            ctrl_return=first["ctrl_return"],
+            realized=first["realized"],
+            yaw_error_deg=first_error[1] if first_error else None,
+        ),
         decisions=len(rows),
         first_decision_us=lo,
         end_us=hi,
@@ -402,7 +488,10 @@ def report(path, root, *, native=False):
 
 def find_asl(root, policy, path):
     if path is None:
-        dirs = [p for p in root.glob(f"{policy}-ros-*") if p.is_dir()]
+        policies = ("edge", "gt") if policy == "auto" else (policy,)
+        dirs = [
+            p for role in policies for p in root.glob(f"{role}-ros-*") if p.is_dir()
+        ]
         if not dirs:
             raise ValueError("No local run. Pass one rollout.asl or Wizard directory.")
         path = max(dirs, key=lambda p: p.stat().st_mtime_ns)
@@ -460,7 +549,7 @@ def paired(data, other):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("policy", choices=("edge", "gt"))
+    p.add_argument("policy", choices=("edge", "gt", "auto"))
     p.add_argument("run", nargs="?", type=Path)
     p.add_argument(
         "--official", type=Path, help="Optional single official rollout or ASL"
@@ -471,6 +560,18 @@ def main():
     path = find_asl(root, args.policy, args.run)
     print("Reading", path)
     data = report(path, root)
+    if args.policy == "auto":
+        planner = data["summary"].get("planner")
+        if planner not in ("edge", "gt"):
+            planner = next(
+                (
+                    role
+                    for role in ("edge", "gt")
+                    if any(p.name.startswith(role + "-ros-") for p in path.parents)
+                ),
+                "ros",
+            )
+        args.policy = planner
     if data["summary"].get("planner") not in (None, args.policy):
         raise ValueError(
             "Planner and ASL do not match. Use the corresponding gt_ros or edge_ros report."
@@ -482,6 +583,8 @@ def main():
         "nearby": "[actor_id, x, y, yaw] nearest 8 centers within 40m. No priority inference.",
         "clock": "simulation us. Times are exact. Null means unavailable.",
         "ctrl_return": "propagated state relative to controller start, before runtime overrides",
+        "coerce_dynamic_state": "controller reset request only. It does not imply a forced recorded pose.",
+        "footprints_2d": "Sampled actor boxes in the XY plane. No height, contact or liability inference.",
     }
     if args.official:
         other = report(find_asl(root, args.policy, args.official), root, native=True)
@@ -496,7 +599,7 @@ def main():
         sid = (
             re.sub("[^a-zA-Z0-9_-]", "_", data["summary"]["session"])[:100] or "unknown"
         )
-        suffix = "-paired" if args.official else ""
+        suffix = "-handoff-paired" if args.official else "-handoff"
         output = dest / f"{args.policy}-{sid}{suffix}.json"
     else:
         output = args.out

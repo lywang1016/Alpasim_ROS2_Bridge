@@ -15,6 +15,7 @@ different implementations (LinearMPC, NonlinearMPC) to be chosen at runtime.
 """
 
 import logging
+import os
 
 import numpy as np
 from alpasim_controller.mpc_controller import (
@@ -154,7 +155,21 @@ class System:
         # Reinitialize the state
         if request.coerce_dynamic_state:
             velocity_cg = self._dynamic_state_to_cg_velocity(request.state.state)
-            self._vehicle_model.set_velocity(velocity_cg[0], velocity_cg[1])
+            if os.environ.get("ALPASIM_ROS_HANDOFF") == "1":
+                motion = request.state.state
+                self._vehicle_model.sync_motion(
+                    velocity_cg[0],
+                    velocity_cg[1],
+                    motion.angular_velocity.z,
+                    motion.linear_acceleration.x,
+                )
+                self.control_input = self._vehicle_model.state[6:8].copy()
+                self._last_mpc_time_us = None
+                reset = getattr(self._controller, "reset_warm_start", None)
+                if reset is not None:
+                    reset()
+            else:
+                self._vehicle_model.set_velocity(velocity_cg[0], velocity_cg[1])
 
         # Determine intermediate reporting timestamps
         if request.pose_reporting_interval_us > 0:

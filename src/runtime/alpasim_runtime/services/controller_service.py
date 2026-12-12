@@ -193,6 +193,8 @@ class ControllerService(ServiceBase[VDCServiceStub]):
         force_gt: bool,
         fallback_trajectory_local_to_rig: Trajectory,
         pose_reporting_interval_us: int = 0,
+        *,
+        handoff_acceleration: float | None = None,
     ) -> list[PropagatedPosesAtTime]:
         """Run controller and vehicle model to propagate the ego pose to *future_us*.
 
@@ -203,7 +205,8 @@ class ControllerService(ServiceBase[VDCServiceStub]):
             rig_angular_velocity_in_rig: Angular velocity vector in rig frame.
             rig_reference_trajectory_in_rig: Planned reference trajectory in rig frame.
             future_us: Target timestamp to propagate to.
-            force_gt: If True, coerce the vehicle model to use ground-truth state.
+            force_gt: Replace the simulated pose with recorded GT during warm-up.
+            handoff_acceleration: When provided, reset dynamics without overriding the returned pose.
             fallback_trajectory_local_to_rig: Trajectory used in skip mode or
                 force_gt mode; interpolated at future_us to produce the fallback pose.
             pose_reporting_interval_us: Interval for intermediate state reporting.
@@ -249,6 +252,10 @@ class ControllerService(ServiceBase[VDCServiceStub]):
             force_gt=force_gt,
             pose_reporting_interval_us=pose_reporting_interval_us,
         )
+
+        if handoff_acceleration is not None:
+            request.coerce_dynamic_state = True
+            request.state.state.linear_acceleration.x = float(handoff_acceleration)
 
         await session_info.broadcaster.broadcast(LogEntry(controller_request=request))
 

@@ -247,14 +247,43 @@ def scene_id(value):
     return f"clipgt-{UUID(value.removeprefix('clipgt-'))}"
 
 
+def registry():
+    driver = inside_checkout(ROOT / "src/driver/src/alpasim_driver")
+    sys.path.insert(0, str(driver))
+    try:
+        import ros_planner_registry
+
+        return ros_planner_registry
+    finally:
+        sys.path.pop(0)
+
+
 def launch(argv, *, policy="edge"):
+    common = argv[:1] == ["--common"]
+    local = inside_checkout(ROOT / ".local")
+    if common:
+        argv = argv[1:]
+        if not argv or argv[0] in {"--help", "help", "-h"}:
+            print(
+                "Usage: bash ros2_ws/scripts/ros_sim "
+                "rviz | planner {edge,gt} [options] | driver | sim [steps [scene]] | "
+                "report [directory] [--official ASL] | check | smoke"
+            )
+            return 0
+        if argv[0] == "planner":
+            if len(argv) < 2 or argv[1] not in ("edge", "gt"):
+                raise ValueError("Usage: ros_sim planner edge | ros_sim planner gt")
+            policy, argv = argv[1], [argv[0], *argv[2:]]
+        elif argv[0] == "sim":
+            policy = registry().current(local)
     if policy not in {"edge", "gt"}:
         raise ValueError("Unknown planner")
     allowed = {"rviz", "planner", "driver", "sim", "report", "check"}
     if policy == "edge":
         allowed.add("smoke")
     if not argv or argv[0] not in allowed:
-        print(f"Usage: {policy}_ros " + "|".join(sorted(allowed)) + " [options]")
+        tool = "ros_sim" if common else policy + "_ros"
+        print(f"Usage: {tool} " + "|".join(sorted(allowed)) + " [options]")
         return 0 if argv and argv[0] in {"help", "--help", "-h"} else 2
     mode, *args = argv
     env = host_environment()
@@ -272,7 +301,7 @@ def launch(argv, *, policy="edge"):
         cmd = [
             python_in(SIM_ENV),
             str(inside_checkout(SCRIPTS / "ros_step_report.py")),
-            policy,
+            "auto" if common else policy,
             *args,
         ]
     elif mode == "smoke":
@@ -324,6 +353,10 @@ def launch(argv, *, policy="edge"):
             if "--ros-args" not in args:
                 cmd.extend(("--ros-args", "-p", "use_sim_time:=true"))
         else:
+            if common and any(
+                a.split("=")[0] in ("--planner", "--registry") for a in args
+            ):
+                raise ValueError("The driver reads the active planner automatically.")
             driver = inside_checkout(
                 ROOT / "src/driver/src/alpasim_driver/edge_external_driver.py"
             )
@@ -334,10 +367,14 @@ def launch(argv, *, policy="edge"):
                 "--config",
                 str(config),
                 "--planner",
-                policy,
+                "auto",
+                "--registry",
+                str(local),
                 *args,
             ]
     else:
+        if any("send_recording_ground_truth" in arg for arg in args[2:]):
+            raise ValueError("The active planner determines GT visibility.")
         steps = int(args[0]) if args else 200
         if steps <= 0:
             raise ValueError("Simulation steps must be positive.")
@@ -372,11 +409,18 @@ def launch(argv, *, policy="edge"):
         ]
         env = sim_environment(env)
     os.chdir(ROOT)
-    os.execvpe(cmd[0], cmd, env)
+    locks = ()
+    if mode == "planner" and not set(args).intersection({"--help", "-h"}):
+        locks = registry().register(local, policy)
+    try:
+        os.execvpe(cmd[0], cmd, env)
+    finally:
+        for fd in locks:
+            os.close(fd)
 
 
 if __name__ == "__main__":
     try:
         sys.exit(launch(sys.argv[1:]))
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        sys.exit(f"Edge launch stopped: {exc}")
+        sys.exit(f"ROS launch stopped: {exc}")

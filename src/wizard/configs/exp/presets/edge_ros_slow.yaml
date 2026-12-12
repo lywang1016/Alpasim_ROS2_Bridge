@@ -34,9 +34,16 @@ runtime:
 # The fork already bind-mounts src at /repo/src. Resolve these bindings and the
 # patched Python sources in that mount even if the base image contains wheels.
 services:
+  controller:
+    command:
+      - "env ALPASIM_ROS_HANDOFF=1 PYTHONPATH=/repo/src/grpc:/repo/src/controller:/repo/src/utils uv run python -m alpasim_controller.server"
+      - "--port={port}"
+      - "--log_dir=/mnt/output"
+      - "--log-level=${wizard.log_level}"
+      - "--config=/mnt/config/controller-config.yaml"
   runtime:
     command:
-      - "env PYTHONPATH=/repo/src/grpc:/repo/src/runtime:/repo/src/utils uv run --no-sync python -m alpasim_runtime.simulate"
+      - "env ALPASIM_ROS_HANDOFF=1 PYTHONPATH=/repo/src/grpc:/repo/src/runtime:/repo/src/utils uv run --no-sync python -m alpasim_runtime.simulate"
       - "--user-config=/mnt/log_dir/{runtime_config_name}"
       - "--network-config=/mnt/log_dir/generated-network-config.yaml"
       - "--log-dir=/mnt/log_dir"

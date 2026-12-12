@@ -111,6 +111,19 @@ class NonlinearMPC(MPCController):
             status=status,
         )
 
+    def reset_warm_start(self) -> None:
+        """Forget the previous trajectory, control history and multipliers on a state jump."""
+        mpc = self._mpc
+        if mpc is None:
+            return
+        mpc.x0 = np.zeros((8, 1))
+        mpc.u0 = np.zeros((2, 1))
+        mpc.t0 = np.zeros((1,))
+        # No algebraic states in this bicycle model. set_initial_guess writes
+        # the full primal guess. On the next solve do-mpc skips the old duals.
+        mpc.set_initial_guess()
+        mpc.flags["initial_run"] = False
+
     def _build_model(self) -> do_mpc.model.Model:
         """Build the do_mpc model with bicycle dynamics."""
         params = self._vehicle_params

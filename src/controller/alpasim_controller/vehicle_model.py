@@ -127,6 +127,14 @@ class VehicleModel:
         self._state[3] = v_cg_x
         self._state[4] = v_cg_y
 
+    def sync_motion(self, vx: float, vy: float, yaw_rate: float, ax: float) -> None:
+        """Re-anchor all five motion states, including both actuator states."""
+        steer = (
+            math.atan(self._parameters.wheelbase * yaw_rate / vx) if vx > 0.25 else 0.0
+        )
+        self._state[3:8] = (vx, vy, yaw_rate, steer, ax)
+        self._accelerations = self._derivs(self._state, self._state[6:8])[3:6].copy()
+
     def advance(self, u: np.ndarray, dt: float) -> Pose:
         """Advance the vehicle model by dt seconds.
 

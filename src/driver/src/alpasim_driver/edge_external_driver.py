@@ -32,9 +32,10 @@ class RequestBroker:
             self.result = None
             self.error = None
 
-    def __init__(self, planner="edge"):
+    def __init__(self, planner="edge", *, resolver=None):
+        self.resolve_planner = resolver
         self.planner = planner
-        self.producer = PRODUCER[planner]
+        self.producer = "" if planner == "auto" else PRODUCER[planner]
         self.condition = threading.Condition()
         self.session = None
         self.pending = None
@@ -44,8 +45,16 @@ class RequestBroker:
         with self.condition:
             if self.session is not None:
                 raise ValueError("Only one active rollout is supported")
+            if self.resolve_planner is not None:
+                planner = self.resolve_planner()
+                if planner not in PRODUCER:
+                    raise ValueError("Invalid registered planner")
+                self.planner, self.producer = planner, PRODUCER[planner]
             self.session = session
             self.sequence = 0
+            LOG.info(
+                "ROS_STEP_SESSION planner=%s session=%s", self.planner, self.session
+            )
 
     def close(self, session):
         with self.condition:
@@ -294,7 +303,7 @@ def make_service(
             with self.lock:
                 try:
                     broker.start(request.session_uuid)
-                except ValueError as error:
+                except (ValueError, OSError) as error:
                     context.abort(grpc.StatusCode.FAILED_PRECONDITION, str(error))
                 self.history.clear()
                 self.route = self.recording = None
@@ -400,7 +409,7 @@ def make_service(
             if broker.planner == "gt" and (packet is None or packet[0] != anchor_ns):
                 context.abort(
                     grpc.StatusCode.FAILED_PRECONDITION,
-                    "No matching GT packet for this tick. Start gt_ros sim.",
+                    "No matching GT packet. Restart sim with the GT planner running.",
                 )
             if not history or history[-1]["stamp_ns"] != anchor_ns:
                 context.abort(
@@ -464,7 +473,11 @@ def make_service(
 
         def get_version(self, request, context):
             return common.VersionId(
-                version_id=f"ros-step-v2-{broker.planner}",
+                version_id=(
+                    "ros-step-v2-auto"
+                    if broker.resolve_planner
+                    else f"ros-step-v2-{broker.planner}"
+                ),
                 grpc_api_version=API_VERSION_MESSAGE,
             )
 
@@ -474,7 +487,8 @@ def make_service(
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--planner", choices=tuple(PRODUCER), default="edge")
+    parser.add_argument("--planner", choices=(*PRODUCER, "auto"), default="edge")
+    parser.add_argument("--registry", type=Path)
     args = parser.parse_args(argv)
     from omegaconf import OmegaConf
 
@@ -519,7 +533,16 @@ def main(argv=None):
         )
     sessions = node.create_publisher(String, config["session_topic"], latched)
     alive = node.create_publisher(Bool, "/alpasim/simulation/clip_active", latched)
-    broker = RequestBroker(args.planner)
+    if args.planner == "auto":
+        if args.registry is None:
+            parser.error("--planner auto requires --registry")
+        if __package__:
+            from .ros_planner_registry import current
+        else:
+            from ros_planner_registry import current
+        broker = RequestBroker("auto", resolver=lambda: current(args.registry))
+    else:
+        broker = RequestBroker(args.planner)
 
     def publish(pub, payload):
         message = String()

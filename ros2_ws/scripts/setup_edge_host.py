@@ -364,7 +364,7 @@ def main():
     prepare_sdk(uv, env)
     prepare_model(env, args.checkpoint, login=args.login)
     if args.build:
-        print("READY: launch ros2_ws/scripts/edge_ros.", flush=True)
+        print("READY: bash ros2_ws/scripts/ros_sim --help", flush=True)
     else:
         print(
             "Local Edge assets are ready. Add --build to compile the ROS workspace.",

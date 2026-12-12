@@ -9,11 +9,40 @@ estimated state to StepContext.
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 from alpasim_runtime.events.base import EventPriority, EventQueue, RecurringEvent
 from alpasim_runtime.events.force_gt_utils import controller_reference_trajectory
 from alpasim_runtime.events.state import RolloutState, ServiceBundle
 from alpasim_utils import geometry
+
+
+def _handoff_motion(trajectory, now_us):
+    """Use only committed rig poses. Warm-up DynamicState entries may be zero."""
+    stamps = trajectory.timestamps_us
+    if len(stamps) < 2 or int(stamps[-1]) != now_us:
+        raise ValueError("Missing ego history at the ROS handoff")
+
+    def interval(i):
+        dt = (int(stamps[i]) - int(stamps[i - 1])) * 1e-6
+        if dt <= 0:
+            raise ValueError("Non-increasing ego timestamps at the ROS handoff")
+        delta = trajectory.get_pose(i - 1).inverse() @ trajectory.get_pose(i)
+        return delta, dt
+
+    delta, dt = interval(-1)
+    velocity = np.asarray(delta.vec3, dtype=np.float64) / dt
+    q = np.asarray(delta.quat, dtype=np.float64)
+    rate = (2.0 if q[3] >= 0 else -2.0) * q[:3] / dt
+    ax = 0.0
+    if len(stamps) >= 3:
+        prior, prior_dt = interval(-2)
+        # The two secant velocities refer to the midpoints of their intervals.
+        ax = 2.0 * (velocity[0] - prior.vec3[0] / prior_dt) / (dt + prior_dt)
+    if not np.isfinite([*velocity, *rate, ax]).all():
+        raise ValueError("Non-finite ego motion at the ROS handoff")
+    return velocity, rate, float(ax)
 
 
 class ControllerEvent(RecurringEvent):
@@ -117,6 +146,21 @@ class ControllerEvent(RecurringEvent):
         rig_linear_velocity_in_rig = pose_rig0_to_rig1.vec3 / dt
         rig_angular_velocity_in_rig = 2.0 * pose_rig0_to_rig1.quat[0:3] / dt
 
+        # Force-GT overrides the returned pose only during warm-up. For the
+        # first real step, synchronize dynamics but execute the planner's path.
+        handoff = (
+            os.environ.get("ALPASIM_ROS_HANDOFF") == "1"
+            and not force_gt
+            and state.unbound.force_gt_duration_us > 0
+            and step_start_us == state.unbound.closed_loop_start_us
+        )
+        extra = {}
+        if handoff:
+            rig_linear_velocity_in_rig, rig_angular_velocity_in_rig, ax = (
+                _handoff_motion(state.ego_trajectory, step_start_us)
+            )
+            extra["handoff_acceleration"] = ax
+
         propagated_states = await controller.run_controller_and_vehicle(
             now_us=step_start_us,
             pose_local_to_rig=pose_local_to_rig,
@@ -128,6 +172,7 @@ class ControllerEvent(RecurringEvent):
             fallback_trajectory_local_to_rig=fallback_trajectory_local_to_rig,
             pose_reporting_interval_us=state.unbound.pose_reporting_interval_us
             or state.unbound.control_timestep_us,
+            **extra,
         )
 
         # Convert list[PropagatedPosesAtTime] → two DynamicTrajectory instances.
