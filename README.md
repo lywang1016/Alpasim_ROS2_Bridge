@@ -197,3 +197,96 @@ GT 回放的四终端启动命令见上文。`alpasim_planning` 还提供 `synth
 | 模型在运行但 RViz 只有旧布局 | 核对源码 `my_config.rviz` 后重建 `ego_vehicle_description`，让启动器读到更新的安装副本。 |
 
 维护 AlpaSim 核心时，可查看 [上游项目](https://github.com/NVlabs/alpasim)、[贡献与坐标约定](CONTRIBUTING.md) 和 [运行手册](docs/OPERATIONS.md)。许可证见 [LICENSE](LICENSE)。
+
+<!-- jepa-capture-v1 -->
+## 采集六路 NuRec 数据和生成 JEPA 标签
+
+在已经跑通统一版 GT 回放的主机上，从仓库根目录执行。先关掉正在运行的 RViz、ROS 桥接、planner、driver、其他录制器和仿真。采集入口直接加载本次 checkout 的 Python 源码，使用已经构建的 Jazzy 消息和 AlpaSim 虚拟环境。此次升级不改消息接口，已部署的机器无需重新编译。全新机器仍按本页开头配置依赖，并确认 Hugging Face 账号能读 NuRec。
+
+### 第一次试采
+
+```bash
+bash ros2_ws/scripts/jepa check
+bash ros2_ws/scripts/jepa collect "$HOME/data_NuRec_v3" --dry-run
+bash ros2_ws/scripts/jepa collect "$HOME/data_NuRec_v3" 1 2
+bash ros2_ws/scripts/jepa audit "$HOME/data_NuRec_v3"
+bash ros2_ws/scripts/jepa bev "$HOME/data_NuRec_v3" "$HOME/bev_NuRec_v3"
+```
+
+`check` 检查 ROS、六路话题、依赖和五项合成测试。`--dry-run` 在数据根目录建立场景清单快照并显示选中数，不下载场景，不启动仿真。`1 2` 是综合清单的闭区间序号，不代表目录后缀。请先确认 `Selected` 的总数和打印的来源目录符合预期。试采两条可以同时检查场景切换和标定更新。
+
+一次 `collect` 自动管理 GT planner、共享 driver、无界面桥接、六路录制器和逐场景 Wizard。只需一个终端。沿用 `ros_sim` 的 GT、6791 端口、六路预设、非线性 MPC 和独立 Docker 子网。相机请求 1900 × 1080，10 Hz，快门 30 ms，实际宽高见各相机索引。每场最多 200 步，按数据本身的可用时长截断。仿真前段有 2.2 秒 GT 预热。执行轨迹可能与记录轨迹不同。保留路线几何，采集时关闭 V5 文字导航，不加载 Edge 权重。
+
+先看 `audit` 的 `errors`、`six`、`longest`、`windows`、`bev_windows` 和 `mesh`，再打开标签目录中每个 clip 的 `preview.png`。预览是中间一帧，绿色十字为自车，前方朝上，左侧朝左。红色和蓝色分别是非静态和静态参与者，灰蓝和暗紫色是两类网格几何，浅灰为车道边界，青色为中心线，橙色为道路边缘，黄色为等待线。可视化颜色有叠放顺序，底层标签逐层保留。
+
+### 全量采集及恢复
+
+```bash
+bash ros2_ws/scripts/jepa collect "$HOME/data_NuRec_v3"
+bash ros2_ws/scripts/jepa audit "$HOME/data_NuRec_v3"
+bash ros2_ws/scripts/jepa bev "$HOME/data_NuRec_v3" "$HOME/bev_NuRec_v3"
+```
+
+同一命令可续跑。正常退出并通过校验的 `scene_id` 跳过，失败项按新目录号重试，已有原始 clip 不覆盖。旧四路入口继续沿用四路，请为六路使用新目录。Ctrl+C 可停止，未完成的 `.tmp` 不参与训练。使用终端复用器可在 SSH 断线后继续运行。试采后按 `Raw projection` 核对磁盘余量。这个估计仅按已完成 clip 的文件字节数外推，实际大小和渲染场景、文件系统、失败项、标签及临时空间有关。留出足够余量。
+
+| 选项 | 作用 |
+| --- | --- |
+| `collect RAW 51 100` | 只采清单第 51 至 100 项 |
+| `--manifest /path/to/static_occupancy_scene_candidates.csv` | 首次使用指定的多版本候选清单，须有 `scene_index`、`candidate_rank` 和对应的源 CSV。恢复时沿用数据根目录中的快照 |
+| `--pace 0.5` | 将仿真推进速度限制为至多约半速，适合写盘或桥接有丢帧时。默认 1.0，仿真时间仍以 100 ms 递增 |
+| `--jpeg-quality 90` | JPEG 编码质量，默认 90。可选 1 至 100，仍为有损编码 |
+| `--require-static` | 从第一次采集就要求每个场景有可用的静态几何。缺 mesh 时尝试同场景其他版本，全部失败记入报告 |
+| `--work-root /path/to/scratch` | 每次只暂存一个场景的下载和 USDZ。默认在当前仓库的 `runs` 下。Wizard 运行目录仍在 `runs`，结束后清理当次临时文件 |
+| `--min-free-gib 8` | 默认每个场景开始前检查原始目录、临时盘和 runs 盘各有至少 8 GiB 空间 |
+| `--download-timeout 600` | 单个候选下载和文件检查超时，单位为秒 |
+| `--stop-after-failures 3` | 默认连续三个场景失败时结束，防止整晚空跑 |
+
+优先读取 `data/scenes/static_occupancy_scene_candidates.csv`。没有时从当前仓库已有的 `sim_scenes_latest/ sim_suites_latest`、`sim_scenes/ sim_suites`、`sim_scenes_2505/ sim_suites_2505` CSV 配对扫描公开套件。缺少的来源不会自动补全。`capture_control/candidates.csv` 固定本次目录使用的顺序和候选，`scene_index.csv` 只列成功项。若来源不全，先补齐对应的 catalog，再用新输出目录生成快照。每个 `clipgt-...` 场景最多录一次，`artifact_uuid` 标识实际使用的资源，`recording_uuid` 标识一次采集。启动仿真前可换同场景资源，开始后不自动替换。
+
+每个场景新建传感器桥接节点，使标定与该次渲染一致。静态几何直接从本次 USDZ 的 mesh 和 ground mesh 提取到 `static_raw`，保留原始高度区间与标志，独立于 ROS 过滤服务。场景缺少网格时默认仍采动态数据，`static_available=false`。不支持的网格格式、空几何、身份冲突会拒绝该候选。这里保存提取的稀疏柱数据，不保留完整 USDZ 或 ASL。后续如要修改原始 mesh 提取算法可能需重新下载。
+
+### 原始数据及质检
+
+- `test_clip_XXX/scene_identity.json`、`capture.json`、`metadata.json` 和 `validation.json` 记录身份、相机配置、质量和分流信息。
+- `cameras/{front_wide,front_tele,cross_left,cross_right,rear,rear_right}/` 含逐帧 JPEG 和 `timestamps.jsonl`。`rear` 是左后视，`rear_right` 是右后视。六路相机参数在 `calibration/`。
+- `ego/ego_state.jsonl` 和 `actors/current.jsonl` 是标签的动力学来源。原有路线、历史、预测真值、规划输出、执行路径和地图写入逻辑保留，部分辅助话题可能为空，完整记录真值服务不是生成 BEV 的前提。`map/vector_map.json` 存车道、等待线、路缘等。
+- `frames.jsonl` 每行按纳秒时间精确关联六张图片和两个状态流。行号从 0 开始。只把相机曝光结束时间、ego 和 actor 消息戳相等的帧列入。时间戳来自现有桥接消息，周车位姿采用仿真导出器在该时刻选取的采样。缺失时间见 `validation.json` 中的 `sync.missing_ns`。
+- 默认接收条件包括六路标定与光学坐标正确、图片文件大小吻合、录制队列无丢弃及编码失败、地图身份一致、仿真成功且正常关闭、至少 150 个八流对齐帧、对齐覆盖率至少 95%、最长连续段至少 74 帧。覆盖率分母是最早到最晚收到的流时间之间的 10 Hz 格点数。阈值是这次试验的初始选择，不能证明传感器绝对无丢帧。
+- 失败先看 `reports/jepa_capture.csv`、`reports/logs/recorder.log`、`reports/logs/<recording_uuid>/` 以及 `test_clip_XXX.tmp/validation.json`。`audit` 只审计已完成目录，检查标定、时间索引、文件大小、身份、地图及静态几何，不逐张完整解码图像。接收不足时可以改用 `--pace 0.5`。成功项直接跳过，若已完成的数据后来损坏，先隔离损坏项再重采。
+
+### 离线标签和训练窗口
+
+`bev` 只读取 raw，输出到独立目录。默认 256 × 256，每格 0.5 m，自车居中。可用 `--size 320 --mpp 0.4 --history 10 --future 64 --stride 2` 等参数生成另一版。已有同一来源、同一配置的标签可跳过重建。换参数请换输出目录。`summary.json` 中 `errors` 应为 0。失败时带 `.partial.csv` 的索引仅供排查，修好后重跑。
+
+| 文件 | 说明 |
+| --- | --- |
+| `windows.csv` | 历史和未来均有连续六图、ego 和 actor，适合多模态训练 |
+| `windows_bev.csv` | 只要求 ego 和 actor 连续，允许某些帧缺图，适合纯 BEV JEPA |
+| `test_clip_XXX/bev.npz` | 逐帧压缩 BEV、纳秒时间、对应 `frames.jsonl` 零基行号 `frame_row`（缺图为 -1）、世界坐标自车姿态、周车框、ID、类别和偏移 `ptr`，读取时无需 pickle |
+| `test_clip_XXX/meta.json` | 记录坐标、各层位值、来源、配置和静态几何可用性 |
+| `test_clip_XXX/preview.png` | 单帧人工抽查 |
+
+每格用一个 uint8 的 8 个独立位保存。位值 1、2 是仿真器的非静态和静态 actor，停车中的动态车辆仍可能属于非静态类。4、8 是有地面参考和其余低置信的静态网格柱。16、32、64、128 对应车道边界、中心线、道路边缘、等待线。用 `(bev & 1) != 0` 取一层，多通道训练前应拆位。周车按带方向的长宽框与网格相交进行栅格化，自车不画入周车层。地图和框使用平面投影，静态柱中心按高度区间与自车高度附近的 [-0.3, 2.5] m 相交筛选。坡道和立交要单独抽查。原始柱可能含重建噪声或停放车辆，不宜与 actor 无条件并成可行驶区域。
+
+以下示例读取第一个连续样本，默认历史 10 帧包含 t0，未来 64 帧为 +0.1 至 +6.4 秒。`bev.npz` 中的栅格以每帧自车为中心。`load_window` 直接用世界坐标周车框重新投影所有帧，固定在 t0 自车坐标，避免多次插值。自车运动来自实际执行的位姿，单位为米和弧度。
+
+```bash
+.local/alpasim-venv/bin/python - <<'PY'
+import csv, sys
+from pathlib import Path
+sys.path.insert(0, "ros2_ws/src/alpasim_dataset_tools")
+from alpasim_dataset_tools.jepa_grid import load_window
+
+root = Path.home() / "bev_NuRec_v3"
+with (root / "windows_bev.csv").open() as stream:
+    row = next(csv.DictReader(stream))
+window = load_window(root / row["clip_id"], int(row["anchor"]))
+for key in ["bev_history", "bev_future", "ego_history", "ego_action"]:
+    print(key, window[key].shape)
+print("History image rows", window["image_rows"])
+PY
+```
+
+`image_rows` 只给历史帧在原始 `frames.jsonl` 的零基行号，缺图返回 `None`。`ego_action` 是 t0 坐标系中的未来执行姿态序列 `[x, y, yaw]`，可作训练时的动作条件，部署时由候选计划替换。按 `scene_id` 分组再划分 train、validation 和 test，防止相邻窗口泄漏。
+
+这些 BEV 是仿真真值，可作为特权监督或单独的完整状态实验。零值只表示没有正标签，不能当作确知空闲或相机可见。当前没有相机遮挡掩码。评估部分观测时要单独构造可见性或输入遮挡，勿把未来 GT、全局未观测参与者直接喂给感知输入。该拓扑下周车是记录回放，单次录制只给出一条已实现未来，不能据此验证其他车辆会如何响应自车不同动作。

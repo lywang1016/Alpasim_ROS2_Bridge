@@ -14,47 +14,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import sys
 import queue
 import re
+import sys
 import threading
 import time
+import uuid
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
-import uuid
 
-from .capture_identity import (
-    FORMAT,
-    ExclusiveLease,
-    active_path,
-    atomic_json,
-    control_dir,
-    read_active_identity,
-    read_json,
-    scan_complete_clips,
-    source_fields,
-    validate_identity,
-    write_receipt,
-    write_scene_index,
-)
-
-import cv2
 import numpy as np
 import rclpy
-from ament_index_python.packages import get_package_share_directory
-from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
-from rclpy.executors import MultiThreadedExecutor
-from rclpy.node import Node
-from rclpy.qos import (
-    DurabilityPolicy,
-    HistoryPolicy,
-    QoSProfile,
-    ReliabilityPolicy,
-)
-from rosidl_runtime_py.convert import message_to_ordereddict
-
 from alpasim_msgs.msg import (
     ActorStateArray,
     ActorTrajectoryArray,
@@ -67,10 +39,33 @@ from alpasim_msgs.srv import (
     GetStaticOccupancy,
     GetVectorMap,
 )
+from ament_index_python.packages import get_package_share_directory
 from builtin_interfaces.msg import Duration, Time
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from rosgraph_msgs.msg import Clock
+from rosidl_runtime_py.convert import message_to_ordereddict
 from sensor_msgs.msg import Image
 from std_msgs.msg import Bool, String
+
+from .capture_identity import (
+    FORMAT,
+    ExclusiveLease,
+    atomic_json,
+    control_dir,
+    read_active_identity,
+    scan_complete_clips,
+    source_fields,
+    write_receipt,
+    write_scene_index,
+)
+
+try:
+    import cv2
+except ModuleNotFoundError:
+    cv2 = None
 
 CAMERA_NAMES = (
     "front_wide",
@@ -190,9 +185,7 @@ def save_static_occupancy_atomic(directory: Path, message: Any) -> None:
             "grid_size_xy_m": float(message.grid_size_xy_m),
             "revision": int(message.revision),
             "column_count": lengths["grid_i"],
-            "array_dtypes": {
-                name: str(value.dtype) for name, value in arrays.items()
-            },
+            "array_dtypes": {name: str(value.dtype) for name, value in arrays.items()},
             "content_sha256": str(message.payload_sha256),
             "npz_file_sha256": file_sha256(final_npz),
             "storage": "npz_compressed",
@@ -247,12 +240,8 @@ class CameraWriter:
         self.output_directory = output_directory
         self.output_directory.mkdir(parents=True, exist_ok=True)
         self.jpeg_quality = int(jpeg_quality)
-        self.queue: queue.Queue[ImageTask | None] = queue.Queue(
-            maxsize=int(queue_size)
-        )
-        self.timestamps_writer = JsonlWriter(
-            output_directory / "timestamps.jsonl"
-        )
+        self.queue: queue.Queue[ImageTask | None] = queue.Queue(maxsize=int(queue_size))
+        self.timestamps_writer = JsonlWriter(output_directory / "timestamps.jsonl")
         self.received_count = 0
         self.saved_count = 0
         self.dropped_queue_full = 0
@@ -290,9 +279,7 @@ class CameraWriter:
 
         required_bytes = task.step * task.height
         if raw.size < required_bytes:
-            raise ValueError(
-                f"Image buffer too small: {raw.size} < {required_bytes}"
-            )
+            raise ValueError(f"Image buffer too small: {raw.size} < {required_bytes}")
         rows = raw[:required_bytes].reshape(task.height, task.step)
         pixels = rows[:, : task.width * channels]
         if channels == 1:
@@ -308,21 +295,46 @@ class CameraWriter:
             image = cv2.cvtColor(image, cv2.COLOR_BGRA2BGR)
         return image
 
-    def _run(self) -> None:
+    def _jpeg(self, task: ImageTask) -> bytes:
+        if cv2 is None:
+            # The bridge already uses Pillow. Keep support for an unmodified
+            # Jazzy installation without python3-opencv.
+            from io import BytesIO
+
+            from PIL import Image as PillowImage
+
+            modes = {
+                "rgb8": ("RGB", "RGB"),
+                "bgr8": ("RGB", "BGR"),
+                "rgba8": ("RGBA", "RGBA"),
+                "bgra8": ("RGBA", "BGRA"),
+                "mono8": ("L", "L"),
+                "8UC1": ("L", "L"),
+            }
+            mode, raw = modes[task.encoding]
+            image = PillowImage.frombytes(
+                mode, (task.width, task.height), task.data, "raw", raw, task.step, 1
+            )
+            if mode == "RGBA":
+                image = image.convert("RGB")
+            stream = BytesIO()
+            image.save(stream, format="JPEG", quality=self.jpeg_quality)
+            return stream.getvalue()
         params = [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality]
+        success, encoded = cv2.imencode(".jpg", self._decode_image(task), params)
+        if not success:
+            raise RuntimeError("cv2.imencode returned false")
+        return encoded.tobytes()
+
+    def _run(self) -> None:
         while True:
             task = self.queue.get()
             try:
                 if task is None:
                     return
-                image = self._decode_image(task)
-                success, encoded = cv2.imencode(".jpg", image, params)
-                if not success:
-                    raise RuntimeError("cv2.imencode returned false")
+                encoded = self._jpeg(task)
                 file_name = f"{task.frame_index:06d}.jpg"
-                (self.output_directory / file_name).write_bytes(
-                    encoded.tobytes()
-                )
+                (self.output_directory / file_name).write_bytes(encoded)
                 self.timestamps_writer.append(
                     {
                         "frame_index": task.frame_index,
@@ -333,13 +345,19 @@ class CameraWriter:
                         "encoding": task.encoding,
                         "step": task.step,
                         "image_path": file_name,
-                        "jpeg_bytes": int(encoded.size),
+                        "jpeg_bytes": len(encoded),
                     }
                 )
                 with self._counter_lock:
                     self.saved_count += 1
-            except Exception:
+            except Exception as exc:
                 with self._counter_lock:
+                    if self.encode_failures == 0:
+                        print(
+                            f"First image write failure on {self.camera_name}: {exc}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
                     self.encode_failures += 1
             finally:
                 self.queue.task_done()
@@ -370,6 +388,8 @@ class RecordingSession:
         jpeg_quality: int,
         image_queue_size: int,
         scene_identity: dict[str, Any] | None = None,
+        camera_names: tuple[str, ...] = CAMERA_NAMES,
+        version: str = "0.5-batch-scene-identity",
     ) -> None:
         self.scene_identity = dict(scene_identity) if scene_identity else None
         self.interrupted = False
@@ -397,7 +417,7 @@ class RecordingSession:
         self.last_sim_time_ns: int | None = None
         self.last_executed_stamp_ns: int | None = None
         self.last_executed_message: dict[str, Any] | None = None
-        self.camera_frame_indices = {camera_name: 0 for camera_name in CAMERA_NAMES}
+        self.camera_frame_indices = {camera_name: 0 for camera_name in camera_names}
         self.jsonl_writers = {
             topic: JsonlWriter(temporary_directory / relative_path)
             for topic, _, relative_path in DYNAMIC_TOPIC_SPECS
@@ -412,7 +432,7 @@ class RecordingSession:
                 jpeg_quality,
                 image_queue_size,
             )
-            for camera_name in CAMERA_NAMES
+            for camera_name in camera_names
         }
 
         self.map_request_started = False
@@ -430,7 +450,7 @@ class RecordingSession:
         write_json_atomic(
             temporary_directory / "metadata.json",
             {
-                "dataset_format_version": "0.5-batch-scene-identity",
+                "dataset_format_version": version,
                 **source_fields(self.scene_identity),
                 "identity_file": "scene_identity.json" if self.scene_identity else None,
                 "clip_number": clip_number,
@@ -439,7 +459,7 @@ class RecordingSession:
                 "image_storage": "JPEG_PER_FRAME",
                 "jpeg_quality": jpeg_quality,
                 "save_all_received_frames": True,
-                "camera_names": list(CAMERA_NAMES),
+                "camera_names": list(camera_names),
                 "created_wall_time_unix": self.started_wall_time,
             },
         )
@@ -457,8 +477,7 @@ class RecordingSession:
 
     def camera_statistics(self) -> dict[str, dict[str, int]]:
         return {
-            name: writer.statistics()
-            for name, writer in self.camera_writers.items()
+            name: writer.statistics() for name, writer in self.camera_writers.items()
         }
 
     def close_writers(self) -> None:
@@ -471,6 +490,12 @@ class RecordingSession:
 
 
 class DatasetBatchRecorder(Node):
+    camera_names = CAMERA_NAMES
+    version = "0.5-batch-scene-identity"
+    request_filtered_static = True
+    calibration_key = "all_four_calibrations"
+    images_key = "all_four_cameras_saved_images"
+
     def __init__(self) -> None:
         super().__init__("alpasim_data_batch_recorder")
 
@@ -552,7 +577,7 @@ class DatasetBatchRecorder(Node):
 
         self._camera_groups = {
             camera_name: MutuallyExclusiveCallbackGroup()
-            for camera_name in CAMERA_NAMES
+            for camera_name in self.camera_names
         }
         self._create_subscriptions()
 
@@ -592,6 +617,7 @@ class DatasetBatchRecorder(Node):
             control_dir(self.output_root) / "recorder_ready.json",
             {
                 "identity_format": FORMAT,
+                "recorder_version": self.version,
                 "output_root": str(self.output_root),
                 "recorder_instance": self._recorder_instance,
                 "status": (
@@ -650,11 +676,9 @@ class DatasetBatchRecorder(Node):
             )
         )
 
-        for camera_name in CAMERA_NAMES:
+        for camera_name in self.camera_names:
             image_topic = f"/alpasim/camera/{camera_name}/image"
-            calibration_topic = (
-                f"/alpasim/camera/{camera_name}/calibration"
-            )
+            calibration_topic = f"/alpasim/camera/{camera_name}/calibration"
             self._subscription_handles.append(
                 self.create_subscription(
                     Image,
@@ -692,9 +716,7 @@ class DatasetBatchRecorder(Node):
     def _allocate_clip_directory(
         self,
     ) -> tuple[int, str, Path, Path]:
-        pattern = re.compile(
-            rf"^{re.escape(self.clip_prefix)}(\d+)(?:\.tmp)?$"
-        )
+        pattern = re.compile(rf"^{re.escape(self.clip_prefix)}(\d+)(?:\.tmp)?$")
         used_numbers: set[int] = set()
         for path in self.output_root.iterdir():
             if not path.is_dir():
@@ -772,6 +794,8 @@ class DatasetBatchRecorder(Node):
                 self.jpeg_quality,
                 self.image_queue_size,
                 scene_identity=identity,
+                camera_names=self.camera_names,
+                version=self.version,
             )
 
             for camera_name, calibration in self._calibration_cache.items():
@@ -847,9 +871,7 @@ class DatasetBatchRecorder(Node):
                 return
 
             write_json_atomic(
-                session.temporary_directory
-                / "calibration"
-                / f"{camera_name}.json",
+                session.temporary_directory / "calibration" / f"{camera_name}.json",
                 calibration,
             )
             session.calibrations_saved.add(camera_name)
@@ -907,9 +929,7 @@ class DatasetBatchRecorder(Node):
                 return
             topic = "/alpasim/ego/executed_path"
             session.topic_counts[topic] += 1
-            for point, point_dict in zip(
-                msg.points, message_dict["points"]
-            ):
+            for point, point_dict in zip(msg.points, message_dict["points"]):
                 point_stamp_ns = stamp_to_ns(point.stamp)
                 if (
                     session.last_executed_stamp_ns is None
@@ -941,6 +961,7 @@ class DatasetBatchRecorder(Node):
 
             if (
                 session.map_request_completed
+                and self.request_filtered_static
                 and not session.static_occupancy_request_started
                 and self.static_occupancy_client.service_is_ready()
             ):
@@ -1098,11 +1119,14 @@ class DatasetBatchRecorder(Node):
                     },
                 )
                 session.gt_request_completed = True
+                session.gt_request_error = None
             except Exception as exc:
+                if session.gt_request_error != str(exc):
+                    self.get_logger().warning(
+                        f"GT not ready for {session.clip_name}: {exc}"
+                    )
                 session.gt_request_error = str(exc)
-                self.get_logger().error(
-                    f"GT request failed for {session.clip_name}: {exc}"
-                )
+                session.gt_request_started = False
 
     def _build_validation(
         self,
@@ -1110,10 +1134,10 @@ class DatasetBatchRecorder(Node):
     ) -> dict[str, Any]:
         camera_stats = session.camera_statistics()
         checks = {
-            "all_four_calibrations": (
-                set(session.calibrations_saved) == set(CAMERA_NAMES)
+            self.calibration_key: (
+                set(session.calibrations_saved) == set(self.camera_names)
             ),
-            "all_four_cameras_saved_images": all(
+            self.images_key: all(
                 stats["saved_count"] > 0 for stats in camera_stats.values()
             ),
             "no_camera_queue_drops": all(
@@ -1162,8 +1186,8 @@ class DatasetBatchRecorder(Node):
             }
         )
         required = (
-            "all_four_calibrations",
-            "all_four_cameras_saved_images",
+            self.calibration_key,
+            self.images_key,
             "no_camera_queue_drops",
             "no_camera_encode_failures",
             "has_clock",
@@ -1220,7 +1244,7 @@ class DatasetBatchRecorder(Node):
         write_json_atomic(
             session.temporary_directory / "metadata.json",
             {
-                "dataset_format_version": "0.5-batch-scene-identity",
+                "dataset_format_version": self.version,
                 **source_fields(session.scene_identity),
                 "identity_file": (
                     "scene_identity.json" if session.scene_identity else None
@@ -1231,7 +1255,7 @@ class DatasetBatchRecorder(Node):
                 "image_storage": "JPEG_PER_FRAME",
                 "jpeg_quality": self.jpeg_quality,
                 "save_all_received_frames": True,
-                "camera_names": list(CAMERA_NAMES),
+                "camera_names": list(self.camera_names),
                 "created_wall_time_unix": session.started_wall_time,
                 "closed_wall_time_unix": session.closed_wall_time,
                 "validation_file": "validation.json",
@@ -1325,19 +1349,26 @@ class DatasetBatchRecorder(Node):
 
 
 def default_config_path() -> Path:
-    return Path(
-        get_package_share_directory("alpasim_dataset_tools")
-    ) / "config" / "data_batch_recorder.yaml"
+    return (
+        Path(get_package_share_directory("alpasim_dataset_tools"))
+        / "config"
+        / "data_batch_recorder.yaml"
+    )
 
 
 def recorder_ros_arguments(command_line: list[str]) -> list[str]:
     """Insert defaults into one ROS argument group; later CLI values win."""
     result = list(command_line)
-    if any(value == "--params-file" or value.startswith("--params-file=") for value in result):
+    if any(
+        value == "--params-file" or value.startswith("--params-file=")
+        for value in result
+    ):
         return result
     config_path = default_config_path()
     if not config_path.is_file():
-        raise FileNotFoundError(f"Default recorder configuration not found: {config_path}")
+        raise FileNotFoundError(
+            f"Default recorder configuration not found: {config_path}"
+        )
     defaults = ["--params-file", str(config_path)]
     if "--ros-args" in result:
         index = result.index("--ros-args") + 1
@@ -1347,14 +1378,14 @@ def recorder_ros_arguments(command_line: list[str]) -> list[str]:
     return result
 
 
-def main(args: list[str] | None = None) -> None:
+def main(args: list[str] | None = None, *, recorder_class=DatasetBatchRecorder) -> None:
     if args is None:
         args = recorder_ros_arguments(list(sys.argv[1:]))
     rclpy.init(args=args)
 
-    node = DatasetBatchRecorder()
+    node = recorder_class()
 
-    executor = MultiThreadedExecutor(num_threads=10)
+    executor = MultiThreadedExecutor(num_threads=len(node.camera_names) + 6)
     executor.add_node(node)
 
     try:
