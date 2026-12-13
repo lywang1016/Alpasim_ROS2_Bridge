@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@@TITLE@@</title>
+<style>
+:root{color-scheme:dark;--bg:#09111b;--panel:#111e2b;--line:#293949;--text:#edf5fc;--muted:#a4b9cd;--mint:#65e5bf}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.42 "Inter","Segoe UI",Arial,sans-serif}
+main{width:min(1380px,100%);padding:22px clamp(12px,2vw,32px);margin:auto}
+[hidden]{display:none!important}
+.spread,.actions,.switch,.row,.links{display:flex;align-items:center;gap:10px}
+.spread{justify-content:space-between}
+header{margin:0 0 18px;flex-wrap:wrap}
+.eyebrow{color:var(--mint);font-weight:700;font-size:11px;letter-spacing:.17em;text-transform:uppercase}
+h1,h2,p{margin:0}
+h1{font-size:clamp(21px,2vw,29px);line-height:1.22;font-weight:625;letter-spacing:-.022em;margin-top:6px}
+h2{font-size:14px;font-weight:640;letter-spacing:.003em}
+code,.mono,.figure,.count{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace;font-variant-numeric:tabular-nums}
+button,select,.switch{border:1px solid #33485b;color:var(--text);background:#192a3a;line-height:1.3;border-radius:8px}
+button,select{cursor:pointer;font-family:inherit;font-weight:600;font-size:13px;padding:10px 14px;white-space:nowrap;transition:background .15s}
+button:hover:not(:disabled),select:hover:not(:disabled){background:#254056}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+input{accent-color:var(--mint);cursor:pointer}
+.switch{background:#0c1824;gap:2px;padding:3px}
+.switch button{background:transparent;color:#aac0d4;border:0;padding:8px 13px;border-radius:6px}
+.switch button[aria-pressed=true]{background:#21433f;color:#8cf7d5}
+.links{gap:7px}
+#saveSvg{background:var(--mint);color:#071e1c;border-color:transparent}
+#saveSvg:hover{background:#99f4d9}
+#savePng{color:#d9eafb}
+#feedback{color:#ffbf86;text-align:right;margin:0 0 10px}
+#feedback:empty,.alert:empty{display:none}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(342px,27vw,370px);align-items:start;gap:16px}
+.panel{border:1px solid var(--line);background:var(--panel);border-radius:15px;overflow:hidden;min-width:0}
+.bar{min-height:49px;padding:10px 17px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#hero{font-size:14px;font-weight:600}
+#mode,.badge{display:inline-block;font-size:11px;line-height:1.25;font-weight:600;padding:5px 8px;border-radius:5px;background:#193931;color:#8af3d4}
+#readout{color:#bfd2e0;font-size:12px}
+#view{cursor:crosshair;background:#0d1a26;line-height:0;aspect-ratio:1}
+#view svg{width:100%;height:auto;aspect-ratio:1;display:block;overflow:hidden}
+.timeline{border-top:1px solid var(--line);padding:12px 16px}
+.timeline button{padding:0;width:33px;height:32px;flex:none;font:22px Arial,sans-serif}
+#step{flex:1;min-width:20px}
+.count{min-width:48px;text-align:right;font-size:13px}
+.group{padding:15px 17px}
+.group+.group{border-top:1px solid var(--line)}
+.muted,.caption{color:var(--muted);font-size:12px}
+.caption{display:block;overflow-wrap:anywhere;margin-top:8px;line-height:1.5}
+.compact{font-size:11.5px;line-height:1.45}
+#scene{font-size:14px;padding:7px 12px}
+#scene:disabled{opacity:1;cursor:default;color:var(--text)}
+#overview{display:block;width:100%;border-radius:8px;background:#0a1521;margin:10px 0;aspect-ratio:3/1}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:13px}
+label{display:flex;align-items:center;gap:6px;font-size:12.5px;min-height:18px;white-space:nowrap;cursor:pointer}
+label input{width:14px;height:14px;margin:0;flex:none}
+label i{display:inline-block;width:11px;height:5px;border-radius:2px;flex:none}
+label:has(input:disabled){opacity:.48;cursor:default}
+label input:disabled{cursor:default}
+.figure{font-size:23px;letter-spacing:-.035em;line-height:1.35}
+.alert{color:#ffc38b}
+.footer{margin-top:14px;color:#a1b8cc;font-size:12px;line-height:1.55}
+@media(min-width:1500px){.group{padding:19px 20px}.fields{row-gap:13px}label{font-size:13px}}
+@media(max-width:1010px){.layout{gap:12px;grid-template-columns:minmax(0,1fr) 320px}.group{padding:12px}.fields{gap:8px}label{font-size:12px}.bar{padding:10px}.row{gap:7px}}
+@media(max-width:870px){main{max-width:800px}.layout{display:block}aside{margin-top:14px}#overview{max-height:158px}.group{padding:17px}.fields{row-gap:12px}label{font-size:13px}}
+@media(max-width:540px){main{padding-top:14px}.bar{gap:6px}#mode{display:none}.actions{width:100%;justify-content:space-between;gap:6px;flex-wrap:wrap}.links{gap:6px}.switch button,button{font-size:12px;padding:8px 9px}.timeline{padding:10px}.group{padding:14px}label{font-size:12px}.fields{column-gap:6px}.count{font-size:12px}.caption{font-size:12px}}
+@media(max-width:360px){.fields{grid-template-columns:1fr}.bar{flex-direction:column;align-items:flex-start}}
+@media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}.actions,.timeline{display:none}main{padding:0}.layout{display:block}aside{margin-top:12px;break-inside:avoid}}
+</style>
+</head>
+<body>
+<main>
+<header class="spread">
+  <div><div class="eyebrow">JEPA &nbsp;/&nbsp; BEV V2.1</div><h1 id="title">Road geometry and traffic</h1></div>
+  <div class="actions">
+    <div class="switch" role="group" aria-label="Display mode">
+      <button id="vector" aria-pressed="true" title="Draw the original map geometry and oriented boxes">Presentation</button>
+      <button id="raster" aria-pressed="false" title="Inspect the exact 256 × 256 masks">Label grid</button>
+    </div>
+    <div class="links">
+      <button id="saveSvg" title="Download a scalable figure with the layers shown">Save SVG</button>
+      <button id="savePng" title="Download a 3072 × 3072 image with the layers shown">Save PNG</button>
+    </div>
+  </div>
+</header>
+<p id="feedback" role="status"></p>
+<div class="layout">
+  <section class="panel" aria-label="Local map">
+    <div class="bar spread">
+      <div class="row"><span id="hero"></span><span id="mode"></span></div>
+      <span id="readout" class="mono">128 m × 128 m</span>
+    </div>
+    <div id="view" role="img" aria-label="Local bird’s-eye view"></div>
+    <div class="timeline row">
+      <button id="prev" aria-label="Previous view">‹</button>
+      <input type="range" min="0" value="0" id="step" aria-label="Selected view">
+      <button id="next" aria-label="Next view">›</button>
+      <span class="count" id="where" aria-live="polite"></span>
+    </div>
+  </section>
+  <aside class="panel">
+    <div class="group">
+      <div class="spread"><select id="scene" aria-label="Recording"></select><span class="badge" id="split"></span></div>
+      <code class="caption compact" id="sid"></code>
+      <svg viewBox="0 0 864 300" id="overview" role="img" aria-label="Map overview, positive Y up"></svg>
+      <div class="spread muted"><span>Map XYZ (m)</span><span class="mono" id="pos"></span></div>
+    </div>
+    <div class="group">
+      <div class="spread"><h2>Map layers</h2><span class="muted" id="resolution"></span></div>
+      <div class="fields" id="layers"></div>
+    </div>
+    <div class="group" id="dynamic">
+      <div class="spread"><h2>Traffic at t₀</h2><span class="muted" id="actorCount"></span></div>
+      <div class="fields" id="participants"></div>
+      <code id="stamp" class="caption compact"></code>
+    </div>
+    <div class="group">
+      <div class="spread"><h2>Label statistics</h2><span class="muted" id="status"></span></div>
+      <div class="fields">
+        <div><div class="figure" id="area"></div><p class="muted">Road coverage</p></div>
+        <div><div class="figure" id="amb"></div><p class="muted">Direction conflicts</p></div>
+      </div>
+      <p id="warn" class="alert caption"></p><p id="source" class="caption"></p>
+    </div>
+  </aside>
+</div>
+<p id="note" class="footer"></p>
+</main>
+<script type="application/json" id="data">@@PAYLOAD@@</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const {scenes,palette:P,controls,order,svgHeader}=JSON.parse($("data").textContent);
+const map=$("view"),slider=$("step"),switches={};
+const swatch={arrow:"#b7f4ec",grid:"#72889a",type:P.barrier,trace:P.ego};
+let cur,frame,vector=true,gridCache={},figure="";
+function text(id,value){$(id).textContent=value}
+for(const [key,title,initial] of controls){
+  const label=document.createElement("label"),box=document.createElement("input"),color=document.createElement("i");
+  box.type="checkbox";box.checked=initial;box.addEventListener("change",draw);switches[key]=box;
+  color.style.background=P[key]||swatch[key];
+  label.append(box,color,document.createTextNode(title));
+  $(["vehicle","pedestrian","cycle","other","ego","trace"].includes(key)?"participants":"layers").append(label);
+}
+const enabled=k=>switches[k].checked&&!switches[k].disabled;
+scenes.forEach((s,i)=>$("scene").add(new Option(s.name,String(i))));
+$("scene").disabled=scenes.length===1;
+function scene(){
+  cur=scenes[+$("scene").value];
+  text("sid",cur.scene);
+  text("split",({train:"Training",validation:"Validation",val:"Validation",test:"Test"})[cur.split]||cur.split);
+  slider.max=cur.frames.length-1;slider.value=0;slider.disabled=cur.frames.length<2;update();
+}
+function update(){
+  const i=+slider.value;
+  frame=cur.frames[i];gridCache={};
+  $("prev").disabled=i===0;$("next").disabled=i===cur.frames.length-1;
+  text("where",(i+1)+" / "+cur.frames.length);
+  text("mode",frame.ego?"Recorded":"Map only");
+  text("title",frame.ego?"Road geometry and traffic":"Road geometry and lane direction");
+  text("hero",frame.ego?"Anchor "+frame.anchor+"  ·  +"+frame.relative.toFixed(1)+" s":frame.caption);
+  text("pos",frame.ref.slice(0,3).map(x=>x.toFixed(1)).join(" / "));
+  text("actorCount",frame.actors.length+" nearby");text("stamp","t₀  "+frame.stamp+" ns");
+  $("dynamic").hidden=!frame.ego;
+  text("area",(frame.stats.road_cells*100/65536).toFixed(1)+"%");
+  text("amb",frame.stats.direction_conflict_cells.toLocaleString("en-US"));
+  text("status",cur.lanes+" valid lane segments");
+  text("warn",frame.stats.seeded?(frame.stats.ambiguous_height_cells>0?
+     "Some cells have ambiguous elevations. Use Label grid to check excluded cells.":""):
+     "No reliable reference lane. Check map height and origin.");
+  const check=cur.lane_check;
+  const evidence=check?(check.id_match+" of "+check.vector_count+" lane IDs matched. "+
+    (check.checked?check.within_5cm+" of "+check.checked+" comparable lanes agree within 5 cm.":"No lanes could be compared point by point.")):
+    "Source: ROS vector map.";
+  text("source",evidence+" Cells outside mapped lanes remain unknown."+(cur.rejected?" Skipped "+cur.rejected+" invalid features.":""));
+  switches.type.disabled=!(frame.art.tall_curb||frame.art.barrier);
+  const note=frame.ego?
+    "The vehicle faces up. The green arrow marks the ego origin, and the trail shows past positions only. Boxes show simulator annotations at t₀ without occlusion filtering.":
+    "These manually selected views show static map geometry only. The cross marks the view center. No vehicle poses or tracks are shown.";
+  text("note",note+" The overview shows map +Y up. Statistics use the 256 × 256 label grid in both modes."+
+     (switches.type.disabled?"":" Edge classes highlight barriers in red and tall curbs in orange."));
+  draw();overview();
+}
+function overview(){
+  const points=cur.overview.flat();
+  const range=k=>points.reduce(([lo,hi],p)=>[Math.min(lo,p[k]),Math.max(hi,p[k])],[Infinity,-Infinity]);
+  const [x0,x1]=range(0),[y0,y1]=range(1),[x,y,,yaw]=frame.ref;
+  const f=Math.min(795/Math.max(1,x1-x0),252/Math.max(1,y1-y0));
+  const u=a=>432+f*(a-(x0+x1)/2),v=b=>150-f*(b-(y0+y1)/2);
+  const path=cur.overview.map(lane=>"M"+lane.map(([a,b])=>u(a).toFixed(2)+","+v(b).toFixed(2)).join(" ")).join("");
+  const r=64*f;
+  $("overview").innerHTML='<path d="'+path+'" stroke="#789cb6" stroke-width="2" fill="none"/>'+
+    '<g transform="translate('+u(x)+' '+v(y)+') rotate('+(-yaw*180/Math.PI)+')">'+
+    '<rect x="'+(-r)+'" y="'+(-r)+'" width="'+(2*r)+'" height="'+(2*r)+'" fill="'+P.ego+'" fill-opacity=".1" stroke="'+P.ego+'" stroke-width="3"/>'+
+    '<circle r="5" fill="'+P.ego+'"/></g>';
+}
+// One horizontal SVG run per group of contiguous, set cells. No interpolation.
+function cells(k){
+  if(k in gridCache)return gridCache[k];
+  if(!frame.masks[k])return "";
+  const packed=atob(frame.masks[k]);
+  let path="";
+  for(let row=0;row<256;row++){
+    let first=-1;
+    for(let col=0;col<=256;col++){
+      const bit=256*row+col;
+      const set=col<256&&(packed.charCodeAt(bit>>3)&(128>>(bit&7)));
+      if(set&&first<0)first=col;
+      if(!set&&first>=0){
+        path+="M"+(first*4)+" "+(row*4)+"h"+((col-first)*4)+"v4H"+(first*4)+"Z";
+        first=-1;
+      }
+    }
+  }
+  gridCache[k]=path?'<path shape-rendering="crispEdges" d="'+path+'" fill="'+P[k]+'"/>':"";
+  return gridCache[k];
+}
+function layer(k){
+  if(k==="key")return frame.art.key;
+  if(k==="barrier"||k==="tall_curb"){
+    if(!enabled("edge")||!enabled("type"))return "";
+  }else if(!enabled(k))return "";
+  if(k==="conflict"||(!vector&&!["grid","arrow","ego","trace"].includes(k)))return cells(k);
+  return frame.art[k]||"";
+}
+function draw(){
+  $("vector").setAttribute("aria-pressed",String(vector));
+  $("raster").setAttribute("aria-pressed",String(!vector));
+  text("resolution",vector?"Vector geometry":"256 × 256 · 0.5 m/cell");
+  figure=svgHeader+order.map(layer).join("")+"</svg>";
+  map.innerHTML=figure;
+}
+function save(blob,name){
+  const url=URL.createObjectURL(blob),a=document.createElement("a");
+  a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+async function download(png){
+  const name=cur.name+"_"+(frame.ego?"anchor_":"view_")+String(frame.anchor).padStart(3,"0")+(vector?"_vector":"_grid");
+  const blob=new Blob([figure],{type:"image/svg+xml;charset=utf-8"});
+  text("feedback","");
+  if(!png){save(blob,name+".svg");return}
+  const image=new Image(),url=URL.createObjectURL(blob);
+  $("savePng").disabled=true;
+  try{
+    await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src=url});
+    const canvas=document.createElement("canvas");
+    canvas.width=canvas.height=3072;
+    canvas.getContext("2d").drawImage(image,0,0,3072,3072);
+    const output=await new Promise(resolve=>canvas.toBlob(resolve,"image/png"));
+    if(!output)throw new Error("PNG encoding failed");
+    save(output,name+".png");
+  }catch(error){
+    text("feedback","PNG export failed. Try Save SVG or open this page in a desktop browser.");
+  }finally{
+    URL.revokeObjectURL(url);$("savePng").disabled=false;
+  }
+}
+$("vector").onclick=()=>{vector=true;draw()};
+$("raster").onclick=()=>{vector=false;draw()};
+$("savePng").onclick=()=>download(true);
+$("saveSvg").onclick=()=>download(false);
+$("scene").onchange=scene;slider.oninput=update;
+function step(n){slider.value=Math.max(0,Math.min(cur.frames.length-1,+slider.value+n));update()}
+$("prev").onclick=()=>step(-1);$("next").onclick=()=>step(1);
+document.addEventListener("keydown",e=>{
+  if(e.target===slider||e.target===$("scene")||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(e.key==="ArrowLeft")step(-1);if(e.key==="ArrowRight")step(1);
+});
+map.onpointermove=e=>{
+  const b=map.getBoundingClientRect();
+  text("readout","x "+(64-128*(e.clientY-b.top)/b.height).toFixed(1)+"  y "+(64-128*(e.clientX-b.left)/b.width).toFixed(1)+" m");
+};
+map.onpointerleave=()=>text("readout","128 m × 128 m");
+scene();
+</script>
+</body>
+</html>

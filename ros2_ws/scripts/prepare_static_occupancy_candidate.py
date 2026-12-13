@@ -65,6 +65,9 @@ def main() -> int:
     parser.add_argument("--scene-cache", type=Path, required=True)
     parser.add_argument("--candidate-catalog", type=Path, required=True)
     parser.add_argument("--result-json", type=Path, required=True)
+    parser.add_argument(
+        "--download-commit", help="Optional fixed HF commit for a pinned JEPA run"
+    )
     args = parser.parse_args()
     fields, row = select_artifact(args.catalog, args.uuid)
     if args.scene_id is not None and row.get("scene_id") != args.scene_id:
@@ -77,7 +80,7 @@ def main() -> int:
         hf_hub_download(
             repo_id=repo,
             repo_type="dataset",
-            revision=revision,
+            revision=args.download_commit or revision,
             filename=filename,
             local_dir=args.scene_cache / "hf-download",
             cache_dir=args.scene_cache / "hf-cache",
@@ -111,6 +114,7 @@ def main() -> int:
         "asset_metadata_uuid": source_metadata.get("uuid"),
         "repo_id": repo,
         "revision": revision,
+        "download_commit": args.download_commit,
         "filename": filename,
         "downloaded_path": str(downloaded),
         "required_members": list(REQUIRED),

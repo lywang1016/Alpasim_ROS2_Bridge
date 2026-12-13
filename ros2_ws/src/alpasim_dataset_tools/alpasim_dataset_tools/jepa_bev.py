@@ -18,6 +18,7 @@ import numpy as np
 
 from . import capture_identity as ci
 from . import jepa_grid as grid
+from . import jepa_map_store as maps
 from .jepa_sync import CAMERAS, PROFILE, lines, states, synchronize
 
 
@@ -90,13 +91,14 @@ def inspect_clip(clip, identity, *, bev_only=False):
     vmap = ci.read_json(clip / "map/vector_map.json")
     if vmap["scene_id"] != identity["scene_id"] or vmap["frame_id"] != "map":
         raise ValueError("Map identity mismatch")
+    mesh_path = maps.location(clip, "mesh")
     available = capture["static_available"]
     if (
         available != report["static_available"]
-        or available != (clip / "static_raw").is_dir()
+        or available != mesh_path.is_dir()
     ):
         raise ValueError("Inconsistent static geometry availability")
-    mesh = grid.mesh_columns(clip / "static_raw", identity) if available else None
+    mesh = grid.mesh_columns(mesh_path, identity) if available else None
     messages = states(clip)
     rows, summary = synchronize(clip, messages)
     if (

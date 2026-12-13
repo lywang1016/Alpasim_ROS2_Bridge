@@ -219,6 +219,93 @@ bash ros2_ws/scripts/jepa bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v
 
 先看 `audit` 的 `errors`、`six`、`longest`、`windows`、`bev_windows` 和 `mesh`，再打开标签目录中每个 clip 的 `preview.png`。预览是中间一帧，绿色十字为自车，前方朝上，左侧朝左。红色和蓝色分别是非静态和静态参与者，灰蓝和暗紫色是两类网格几何，浅灰为车道边界，青色为中心线，橙色为道路边缘，黄色为等待线。可视化颜色有叠放顺序，底层标签逐层保留。
 
+### 按场景审核 NuRec 和 NVIDIA 划分
+
+有了 `collect --dry-run` 或试采保存的 `capture_control/candidates.csv`，即可交叉检查完整清单。只读取录制元数据，不启动 ROS、Docker 或 GPU，也不修改采集快照。请使用当时的输入目录，可以单独指定另一个磁盘存放报告。
+
+```bash
+bash ros2_ws/scripts/jepa splits "$HOME/data/data_NuRec_v3" "$HOME/data/jepa_audit"
+```
+
+- `--expect-scenes 2369` 可检查本轮目录规模。程序还比对排序后的完整逻辑 ID 集合。参考清单由 AlpaSim 的 `public_2604`、`public_2601`、本地 0.96.0 的 `public_2601` 和 `public_2507` 重建。
+- 首选试采目录旁边的探针缓存以及 Hugging Face 缓存。也可用 `--paav-root DIR` 指定先前运行 `paav_jepa_probe.py` 的输出目录，或用 `--split-file FILE` 指定原始 Parquet。缺失时需要本机账号有 [Physical AI AV](https://huggingface.co/datasets/nvidia/PhysicalAI-Autonomous-Vehicles) 访问权，只下载约 11 MB 的 `splits/alpamayo_aligned.parquet`。
+- 三份公开 [AlpaSim 清单](https://github.com/NVlabs/alpasim/tree/cce331e89940a8a5e42160b1fe94dc13fb43ad8d/data/scenes/scene_suites) 缓存到输出目录下的 `suites`。使用 `--suites DIR` 可读取本地的 `curated_train.csv`、`curated_val.csv` 和 `public_2601_eval_filtered.csv`。输入文件均校验固定版本的 SHA-256。加 `--offline` 禁止下载。
+- 每次成功后生成独立的 `splits-*` 目录。查看 `summary.json` 的 `catalog_split_counts`、`curated_by_paav` 和 `edge_875_by_paav`。`scene_split.csv` 每个逻辑场景一行，按 `clipgt-` 后的 UUID 关联。资源 UUID 仅用于核对录制版本。一个场景可以有多个发布版本，分版本数量不能直接相加。
+- 以 PAI 为基准时保留 `test` 和 `alpasim`，隔离 `unmatched`。若还希望保留完整的 Edge 875 场评测和挑战赛验证集，`strict_candidate_scene_ids.txt` 给出一个保守筛选结果，取 PAI 训练集和挑战赛训练集的交集，再剔除 Edge 评测场景。此筛选只做对照，不自动修改采集或训练划分。空文件表示没有满足三项条件的场景。
+
+各协议按场景 ID 对齐，具体使用的 USDZ 版本可能不同。场景入选不代表地图完整或时间窗口合格，仍需单独运行 `audit`。
+
+### JEPA BEV V2.1 地图留存
+
+已有的六路录制可以原地补齐地图。范围是原始清单的 `scene_index`，包含两端。命令只处理范围内已完成的录制，忽略 `.tmp`。先用前两个试采场景检查结果数量和 ID。
+
+```bash
+raw="$HOME/data/data_NuRec_v3"
+bash ros2_ws/scripts/jepa maps "$raw" 1 2
+bash ros2_ws/scripts/jepa maps "$raw" 1 2 --check-only
+```
+
+- 补存先查本机资源与对应版本的 Hugging Face 缓存。可追加 `--usdz-dir DIR` 指定含 `<artifact_uuid>.usdz` 的目录，或用 `--hub DIR` 指定缓存根目录。缺失时使用本机登录凭据分段读取指定发布版本，每个资源最多读取 32 MiB，不自动下载整个 USDZ。`--offline` 只查本机。`--check-only` 只检查已留存的地图，不下载。
+- 每个完成目录新增 `map/raw/manifest.json` 和包内实际存在的地图、标定、位姿数据。清单记录场景、资源、录制、划分、来源及成员校验值。数据先暂存，校验通过后整体移入。重复执行只验证，不覆盖已有地图或改写原视频、原验证报告。每次检查另写 `reports/maps-*/summary.json`。不要与采集任务同时运行。
+- `PARQUET_LANES` 表示存在可识别车道，`XODR_ONLY` 表示本次只在 OpenDRIVE 找到车道标签，`NO_CONFIRMED_LANES` 需要复核。保留地图不要求 mesh。灯色尚未提取。缺失信息保留为未知。整段自车位姿仅供对齐，训练时避免泄露未来状态。
+
+将来新录制需显式加 `--bev-v2`。先预演，不启动仿真。
+
+```bash
+bash ros2_ws/scripts/jepa collect "$raw" --bev-v2 --dry-run
+```
+
+该选项使用 `ros2_ws/config/jepa_scene_split_v2.csv`，仅选择训练 1,761、验证 220、测试 221 个场景及其指定资源。版本不匹配会报告错误，未分配场景跳过。实际录制时从临时 USDZ 留存地图，并在通过原有采集检查和地图文件校验后完成录制。已录制场景缺地图时先运行 `maps`。本步骤仅保留原始资料，尚未生成 V2.1 栅格或视觉信号。下方不带该参数的命令仍用于原版流程。
+
+### Step 5　统一地图目录与预览 BEV
+
+每个 JEPA clip 的地图都保存在 `map/` 下。新的采集和补存直接使用以下布局。
+
+| 位置 | 内容 |
+|---|---|
+| `map/vector_map.json` | ROS 导出的车道、道路边缘、交通标志和等待线，路径不变 |
+| `map/raw/manifest.json` | 资源、场景、录制与划分信息，原始成员 SHA-256 |
+| `map/raw/clipgt/`、`map/raw/map_data/`、`map/raw/map.xodr` | 包中实际存在的地图、标定及对齐资料 |
+| `map/mesh/` | 可选的三维静态网格柱和元数据，无 mesh 的场景无需这个目录 |
+
+已经在 Step 4 补过地图时，先迁移再预览。无需启动仿真或重采。以下命令在仓库根目录运行。
+
+```bash
+raw="$HOME/data/data_NuRec_v3"
+out="$HOME/data/bev_NuRec_v3_step5"
+bash ros2_ws/scripts/jepa maps "$raw" 1 2 --migrate
+bash ros2_ws/scripts/jepa preview "$raw" "$out" 1 2
+```
+
+- `--migrate` 仅移动已验证的 `map_raw` 和可选的 `static_raw`。它在采集锁内逐 clip 校验并在同一文件系统内重命名。中断后可以重跑。内容损坏、身份错误、重定向目录或同类目录新旧并存时拒绝合并该项。逐个目录原子移动，批次不整体回滚。已迁移时输出 `verified`。历史报告里的 `map_raw_verified` 等字段保留原名。未补存的场景先运行上面的 `maps` 命令。
+- 旧目录在 `audit`、`bev`、`maps --check-only` 和 `preview` 中仍可读取。预览只读录制目录，在输出目录的独立 `preview-*` 下创建 `index.html`、`summary.json` 和各锚点的 SVG、PNG 和 NPZ。打开终端 `Open` 行给出的本地地址。HTML 可以单独复制到另一台电脑离线查看。
+- 英文预览默认进入 **Presentation**。车道面、线和当帧目标框按原始几何绘制，自车历史使用已记录的位姿。**Label grid** 显示实际的 256 × 256 掩码。方向箭头、冲突格和统计始终来自标签。两种模式共用 128 m × 128 m 视窗，新增的显示细节不改变训练分辨率。
+- 汇报时可直接插入每个锚点的 `anchor_XXX.svg`。网页中的 **Save SVG** 和 **Save PNG**（3072 × 3072）只导出当前视窗，保留当前模式和勾选的图层。原有的 `anchor_XXX.png` 保留为栅格检查图。已有录制只需重跑 `preview`，无需重采、重建地图或编译 ROS。
+- `preview` 默认只选原场景索引 1 到 2。仅处理验证完成且属于固定 V2.1 划分的场景。按自车与参与者快照的时间戳精确相交，在连续的 10 Hz 时间段内用 10 帧历史和 64 帧未来确定合法锚点。每个场景默认均匀抽 5 个，`--frames 1` 取中间，`--frames 0` 导出全部合法锚点。预览只画历史和当前状态。此命令不替代六相机完整性检查。
+- `static_map` 是 9 × 256 × 256 的 float32 数组，格长 0.5 m。通道依次是 road_area、road_known、lane_boundary、lane_center、road_edge、wait_line、lane_cos、lane_sin、lane_dir_valid。`static_features_present` 是场景要素可用性。窗口以当前 base_link 为中心，前方朝上，左侧朝左。没有可靠非道路证据时，车道面外的格子标为未知。车道边界取自车道左右边轨，不能推断实线或虚线。
+- 同格多条车道的方向两两相差至多 30° 才融合，有更大冲突就只保留道路面。高度以 2.5 m 为试采容差，结合邻接拓扑和附近车道高度筛选，复杂立交仍需人工复核。报告列出方向冲突格、未确定高度格及剔除的异常几何。若原始地图可用，同 ID 同点数的几何按正反两个顺序核验。只有唯一且逐点三维误差不超过 5 cm 的道路边缘才附加原始类别。
+- `actor_occupancy` 的 4 个布尔通道分别表示车辆、行人、骑行者和其他。它仅描述当前仿真标注，不含自车。绿色箭头是自车参考点，非车身轮廓。历史轨迹仅供预览。图上可区分显式和隐式等待线。可视化覆盖物不进入 9 通道张量。完整动态标签、可见性与信号灯识别不在此步骤生成。
+
+### Step 6A · 前视图像投影与交通设施关联检查
+
+在仓库根目录运行。使用已完成的六相机录制和 Step 4 已核验的原始地图。只读输入，沿用现有的主机 Python 环境，无需 ROS、Docker、GPU、下载模型或重采。
+
+```bash
+raw="$HOME/data/data_NuRec_v3"
+out="$HOME/data/bev_NuRec_v3_step6a"
+bash ros2_ws/scripts/jepa signals "$raw" "$out" 1 2
+```
+
+打开终端 `Open` 行中的本地地址。英文页面优先显示灯头或 STOP 投影，尽量选择有明确车道关联、两个镜头都能投影的目标。用 **Front wide** 和 **Front tele** 切换同一时刻，用左右键或时间轴检查连续帧。选中标记可锁定同一个地图 ID。放大图中的十字线是投影中心，点击目测中心即可查看以原图像素计算的偏差，向右和向下为正。偏差读数只在页面显示。
+
+- 范围按原始 `scene_index`，默认 1 到 2。默认检查所有六相机、ego 和 actors 严格同时间戳的帧。它们可多于满足训练窗口条件的锚点。抽查时可加 `--frames 12`，单帧取中间。一次建议只检查少量场景。
+- 默认使用相对于 HTML 的 JPEG 路径。移动原数据或单独复制 HTML 会使图片不可用。需要拷走时加 `--portable` 并复制整个 `signals-*` 文件夹。只复制选中时刻的两张前视原图。每次运行都会建立新目录。
+- `summary.json` 保存成功和失败的片段、标定摘要、对应帧数与地图统计。`paired` 只统计同一时刻、同一个地图目标同时投进两路图像的帧。每个片段的 `map_links.json` 保存地图 ID、三维中心和经过核验的车道关系，`projections.jsonl` 每个时间戳一行，含两路投影、等待线参考和位姿模式。`stamp_ns` 保存为十进制字符串，`uv` 是以 JPEG 左上角为原点的像素坐标。`box` 是八个角点全部在画面内时给出的三维包围盒投影外接框。
+- 地图总量、中心落入画面的数量和肉眼可辨的数量含义不同。图中空心点为当前相机没有投影中心的地图目标。薄荷绿色高亮有明确关系的车道，白色等待线须与这些车道有可验证的关联。前视图仅投影 ROS 地图显式等待线作几何参考。BEV 俯视图叠加各高度的地图几何，立交处需复核。
+- `NO_MAP_OBJECTS` 表示缺少可用灯头和标志几何，`NO_IN_FRAME_CENTERS` 表示选中帧的两路相机里均无目标中心。两者均可查看原图。空记录不等于道路上没有信号灯。只有严格的 R1 STOP 属于 STOP，STOP AHEAD 归为其他标志。此步不推断可见性、灯色、灯头朝向或通行权，不写入训练标签。
+- `--axes auto` 从前相机位姿检查光轴，支持 optical 和 FLU。手动指定 `--axes optical` 或 `--axes flu` 仅用于已核实的标定。默认 `--timing auto` 对滚动快门用当前和前一帧位姿近似行列曝光时间，缺少前一帧或快门参数则使用曝光结束位姿。`--timing close` 强制使用曝光结束位姿便于比较。若存在挡风玻璃畸变项或宽高比变化，检查页面的 **Projection details**。
+- 若缺少地图，先运行上面的 `jepa maps`。若时间戳索引、标定、场景或校验不一致，先查 `summary.json` 的 `errors`。有错误时命令返回非零，已成功的片段仍可单独检查。
+
 ### 全量采集及恢复
 
 ```bash
@@ -243,7 +330,7 @@ bash ros2_ws/scripts/jepa bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v
 
 优先读取 `data/scenes/static_occupancy_scene_candidates.csv`。没有时从当前仓库已有的 `sim_scenes_latest/ sim_suites_latest`、`sim_scenes/ sim_suites`、`sim_scenes_2505/ sim_suites_2505` CSV 配对扫描公开套件。缺少的来源不会自动补全。`capture_control/candidates.csv` 固定本次目录使用的顺序和候选，`scene_index.csv` 只列成功项。若来源不全，先补齐对应的 catalog，再用新输出目录生成快照。每个 `clipgt-...` 场景最多录一次，`artifact_uuid` 标识实际使用的资源，`recording_uuid` 标识一次采集。启动仿真前可换同场景资源，开始后不自动替换。
 
-每个场景新建传感器桥接节点，使标定与该次渲染一致。静态几何直接从本次 USDZ 的 mesh 和 ground mesh 提取到 `static_raw`，保留原始高度区间与标志，独立于 ROS 过滤服务。场景缺少网格时默认仍采动态数据，`static_available=false`。不支持的网格格式、空几何、身份冲突会拒绝该候选。这里保存提取的稀疏柱数据，不保留完整 USDZ 或 ASL。后续如要修改原始 mesh 提取算法可能需重新下载。
+每个场景新建传感器桥接节点，使标定与该次渲染一致。静态几何直接从本次 USDZ 的 mesh 和 ground mesh 提取到 `map/mesh/`，保留原始高度区间与标志，独立于 ROS 过滤服务。场景缺少网格时默认仍采动态数据，`static_available=false`。不支持的网格格式、空几何、身份冲突会拒绝该候选。这里保存提取的稀疏柱数据，不保留完整 USDZ 或 ASL。后续如要修改原始 mesh 提取算法可能需重新下载。
 
 ### 原始数据及质检
 

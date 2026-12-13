@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JEPA · Traffic control alignment</title>
+<style>
+:root{color-scheme:dark;--bg:#0b101b;--card:#121b2a;--dim:#a1b1c8;--ink:#edf4ff;--rule:#293748;--mint:#88e9c8;--gold:#ffd180;--blue:#83c5ff;--violet:#c7a6ff}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:14px/1.48 system-ui,sans-serif;margin:0}
+main{max-width:1850px;margin:auto;padding:22px clamp(12px,2.2vw,42px) 36px}
+h1,h2,p{margin:0}h1{font-size:clamp(21px,2vw,31px);letter-spacing:-.04em;font-weight:660}h2{font-size:15px}
+header,.row,.bar,.legend{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.bar{justify-content:space-between}header{margin-bottom:17px}
+small,.dim,.legend{color:var(--dim);font-size:12px}
+.eyebrow{font:bold 11px/2 ui-monospace,monospace;letter-spacing:.17em;color:var(--mint);text-transform:uppercase}
+.mono,.pill,output{font:12px/1.55 ui-monospace,monospace;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.pill{border-radius:6px;padding:3px 8px;color:var(--mint);background:#183833}
+button,select{font:inherit;font-size:13px;color:inherit;background:#1c293d;border:1px solid #374760;border-radius:7px;padding:7px 11px;cursor:pointer;max-width:100%}
+button:hover,select:hover,button:focus-visible{border-color:var(--mint)}
+button.active{color:#081b19;background:var(--mint);border-color:var(--mint);font-weight:650}
+button:disabled{cursor:default;opacity:.4}input{accent-color:var(--mint);cursor:pointer;margin:0}label{display:inline-flex;align-items:center;gap:6px}
+.grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(325px,1fr);gap:16px;align-items:start}
+.card{background:var(--card);border:1px solid var(--rule);border-radius:15px;overflow:hidden;min-width:0}
+.bar,.pad{padding:13px 16px}.sep{border-top:1px solid var(--rule)}
+.map,.photo,.loupe{position:relative;isolation:isolate;overflow:hidden;background:#0b121f}
+#photo{width:100%;display:block}#marks,.fill{position:absolute;inset:0;width:100%;height:100%}
+.photo{background:#080e18}.photo svg{touch-action:pan-y}
+#map{display:block;width:100%;aspect-ratio:1;max-height:72vh;margin:auto}
+#error,.noimg{display:flex;align-items:center;justify-content:center;text-align:center;padding:18px;color:var(--gold);background:#0f1828}
+[hidden]{display:none!important}
+.legend{gap:10px 16px}.legend span{display:inline-flex;align-items:center;gap:6px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:currentColor}
+#frame{flex:1;min-width:90px}#progress{min-width:92px;text-align:right}
+.timeline{gap:9px}.timeline button{padding:6px 10px}
+.panel{margin-top:14px}.detail{display:grid;grid-template-columns:minmax(210px,36%) minmax(0,1fr);gap:16px}
+.loupe{min-height:166px;border:1px solid var(--rule);border-radius:9px;cursor:crosshair}
+#crop{position:absolute;max-width:none;user-select:none;pointer-events:none}
+#reticle{position:absolute;inset:0;pointer-events:none}
+#reticle:before,#reticle:after{content:"";position:absolute;background:#fff;box-shadow:0 0 2px #122337}
+#reticle:before{width:1px;top:0;bottom:0;left:50%;mask:linear-gradient(#000 0 42%,transparent 42% 58%,#000 58%)}
+#reticle:after{height:1px;left:0;right:0;top:50%;mask:linear-gradient(90deg,#000 0 44%,transparent 44% 56%,#000 56%)}
+#measure{position:absolute;width:11px;height:11px;border:2px solid var(--mint);box-shadow:0 0 2px #071c18;border-radius:100%;transform:translate(-50%,-50%);pointer-events:none}
+#object{flex:1;min-width:0;max-width:100%}
+#record{overflow-wrap:anywhere}#laneList{max-height:150px;overflow:auto}
+.lane{border-bottom:1px solid var(--rule);padding:6px 0}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.stats b{display:block;font-size:20px;color:var(--ink);font-weight:560}
+.gap{margin-top:9px}#hint{color:var(--gold)}#timing{font-size:12px}
+summary{cursor:pointer;font-weight:600}.stack{display:grid;gap:7px}
+[data-tag]{cursor:pointer} .tall{font-size:16px;font-weight:650}
+@media(max-width:990px){.grid{grid-template-columns:1fr}.map{max-width:720px;margin:auto}#map{max-height:none}}
+@media(max-width:590px){.detail{grid-template-columns:1fr}.bar,.pad{padding:11px}.grid{gap:12px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><div class="eyebrow">JEPA &nbsp; / &nbsp; BEV v2 &nbsp; / &nbsp; 06A</div><h1>Traffic control alignment</h1></div>
+<div>
+<div class="row"><select id="scene" aria-label="Recording"></select><span class="pill" id="split"></span><span class="dim" id="state"></span></div>
+<div id="sceneId" class="mono dim gap"></div>
+</div>
+</header>
+<div class="grid">
+<div>
+<section class="card">
+<div class="bar">
+<div class="row"><button id="wide">Front wide</button><button id="tele">Front tele</button></div>
+<span id="clock" class="mono"></span>
+</div>
+<div class="photo" id="viewport">
+<img id="photo" alt="Recorded camera frame" draggable="false">
+<svg id="marks" aria-label="Map objects projected onto the recorded image"></svg>
+<div id="error" class="fill" role="status" hidden></div>
+</div>
+<div class="pad stack">
+<div class="row timeline">
+<button id="back" aria-label="Previous frame">‹</button><button id="play">Play</button><button id="forward" aria-label="Next frame">›</button>
+<input type="range" id="frame" value="0" min="0" max="0" aria-label="Review frame">
+<output id="progress"></output>
+</div>
+<div class="bar" style="padding:3px 0">
+<div class="legend">
+<label><input id="centers" type="checkbox" checked>Centers</label>
+<label><input id="boxes" type="checkbox" checked>3D extents</label>
+<label><input id="guides" type="checkbox" checked>Wait lines</label>
+<label><input id="numbers" type="checkbox">All IDs</label>
+</div>
+<span class="mono dim" id="timing"></span>
+</div>
+<div class="row">
+<small>Jump to next</small>
+<button id="light">Light</button><button id="stop">STOP</button><button id="sign">Other sign</button><button id="guide">Wait line</button>
+</div>
+</div>
+</section>
+<section class="card panel">
+<div class="bar"><h2>Object inspection</h2><span class="mono dim" id="inFrame"></span></div>
+<div class="detail pad sep">
+<div>
+<div class="loupe" id="loupe" title="Click the observed center to measure its offset">
+<img id="crop" alt="" draggable="false">
+<div id="reticle"></div><div id="measure" hidden></div>
+<div class="fill noimg dim" id="noimg" hidden></div>
+</div>
+<div class="row gap dim"><label><input type="checkbox" id="cross" checked>Crosshair</label>
+<select id="zoom" aria-label="Magnification"><option value="1">1×</option><option value="2">2×</option><option value="4" selected>4×</option><option value="8">8×</option></select><button id="clear">Reset</button></div>
+<p class="dim gap" id="residual">Click the observed center in the crop to measure pixel offset.</p>
+</div>
+<div id="record">
+<div class="row"><select id="object" aria-label="Select a map object"></select></div>
+<p id="title" class="tall gap"></p>
+<p id="coords" class="mono dim gap"></p>
+<p id="link" class="gap"></p>
+<div id="laneList" class="mono dim"></div>
+</div>
+</div>
+</section>
+</div>
+<div>
+<section class="card">
+<div class="bar"><h2>Lane associations</h2><span class="mono dim" id="scale"></span></div>
+<div class="map sep"><svg id="map" viewBox="0 0 800 800" aria-label="Ego-up map with linked lanes">
+<defs><pattern id="grid" width="62.5" height="62.5" patternUnits="userSpaceOnUse"><path id="pattern" d="M0 62.5V0H62.5" fill="none" stroke="#1b293a" stroke-width="1.4"/></pattern></defs>
+<rect x="0" y="0" width="800" height="800" fill="url(#grid)"/>
+<g id="world" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path id="roads" stroke="#526985"/><path id="edges" stroke="#c49365"/>
+<g id="links"></g>
+</g>
+<g id="symbols"></g>
+<path d="M400 383L412 414L400 408L388 414Z" fill="#87f5ca" stroke="#0b1921" stroke-width="2"/>
+<g fill="#c5d5e8" font-family="ui-monospace,monospace" font-size="19"><text x="21" y="35">↑ EGO</text><text x="21" y="755">10 m</text><path id="ruler" stroke="#b8c6d8" stroke-width="2" fill="none"/></g>
+</svg></div>
+<div class="pad stack">
+<div class="legend">
+<span><i class="dot" style="color:var(--blue)"></i>Light</span>
+<span><i class="dot" style="color:var(--violet)"></i>STOP</span>
+<span><i class="dot" style="color:var(--gold)"></i>Other sign</span>
+<span style="color:var(--mint)">━ Linked lane</span>
+</div>
+<p class="dim">Solid centers project into the image. Hollow centers are outside it. Dashed lines mark implicit waits. Colors encode object types only.</p>
+<p id="hint" class="dim"></p>
+</div>
+<div class="pad sep">
+<div class="stats dim"><div><b id="lights"></b>Mapped lights</div><div><b id="linked"></b>Linked lights</div><div><b id="stops"></b>STOP signs</div></div>
+<p class="dim gap" id="stats"></p><p class="dim gap" id="paired"></p>
+</div>
+</section>
+<details class="card panel pad" open>
+<summary>Projection details</summary>
+<p class="mono dim gap" id="model"></p><p class="dim gap" id="notes"></p>
+<p class="dim gap">A projected center can be occluded or face away. A map link alone does not identify the active movement or signal phase. The plan view includes all elevations.</p>
+</details>
+</div>
+</div>
+<footer class="dim gap">Use ← and → to step through frames. Click a marker to follow its map ID across both cameras. Play advances through review frames at up to four per second. Measurements are temporary.</footer>
+</main>
+<script id="data" type="application/json">@@DATA@@</script>
+<script>
+"use strict";
+const scenes=JSON.parse(document.getElementById("data").textContent);
+const el=id=>document.getElementById(id);
+const txt=(id,t)=>{el(id).textContent=t};
+const colors={light:"#83c5ff",stop:"#c7a6ff",sign:"#ffd180"};
+const names={light:"Light",stop:"STOP",sign:"Sign"};
+const keys=["front_wide","front_tele"];
+const opt=(id,value,label)=>el(id).add(new Option(label,value));
+const path=pts=>pts.length?"M"+pts.map(p=>p.join(",")).join("L"):"";
+const hide=(id,flag)=>{el(id).hidden=flag};
+let scene,cam,idx,tag,playing=null,token=0,loaded=false;
+const frame=()=>scene.frames[idx], view=()=>frame().cameras[cam];
+const hit=()=>view().hits.find(h=>h.tag===tag);
+const focusOn=key=>{tag=key;redraw()};
+function jump(kind,start){
+  for(let k=0;k<scene.frames.length;++k){
+    const n=(start+k)%scene.frames.length;
+    const v=scene.frames[n].cameras[cam];
+    if(kind==="guide"){if(v.guides.length)return [n,""];continue}
+    const h=v.hits.find(h=>scene.objects[h.tag].kind===kind);
+    if(h)return [n,h.tag];
+  }
+}
+// Prefer a linked control in both views. Size only helps pick a review frame.
+function initialFocus(){
+  let best,score=-1;
+  for(const [n,f] of scene.frames.entries()){
+    const paired=new Set(f.cameras.front_tele.hits.map(h=>h.tag));
+    for(const key of keys)for(const h of f.cameras[key].hits){
+      const obj=scene.objects[h.tag],b=h.box;
+      const px=b?Math.min(b[2]-b[0],b[3]-b[1]):0;
+      const rank=({light:6,stop:3,sign:0})[obj.kind]+
+        (obj.lanes.length?1.5:0)+(key==="front_wide"&&paired.has(h.tag)?1:0)+
+        Math.min(0.45,px/300)+0.01/(1+h.distance_m);
+      if(rank>score){score=rank;best=[n,h.tag,key]}
+    }
+  }
+  return best;
+}
+function chooseScene(n){
+  pause();scene=scenes[n];el("scene").value=String(n);idx=0;tag="";
+  txt("split",scene.bev_split);txt("sceneId",scene.scene_id);
+  txt("state",scene.sample?"Calibration example":scene.processed+" / "+scene.aligned+" frames");
+  el("frame").max=scene.frames.length-1;
+  el("roads").setAttribute("d",scene.overview.rails.map(path).join(""));
+  el("edges").setAttribute("d",scene.overview.edges.map(path).join(""));
+  const stats=scene.map_counts;
+  txt("lights",stats.lights);txt("linked",stats.linked_lights);txt("stops",stats.stop_signs);
+  const best=initialFocus();
+  if(best)[idx,tag,cam]=best;
+  else{
+    cam=keys[0];
+    const guide=jump("guide",0);
+    if(guide)idx=guide[0];
+  }
+  setCamera(cam);
+}
+function setCamera(key){
+  cam=key;
+  for(const id of ["wide","tele"]){
+    const active=cam==="front_"+id;
+    el(id).classList.toggle("active",active);el(id).setAttribute("aria-pressed",active);
+  }
+  for(const kind of ["light","stop","sign","guide"])el(kind).disabled=!jump(kind,0);
+  const c=scene.cameras[cam], count=scene.counts?.[cam];
+  txt("model",c.model.replace("_param","")+" · "+c.axes+" · "+c.native_wh.join(" × ")+" → "+c.image_wh.join(" × ")+" px");
+  txt("notes",[c.shutter,...c.notes].join(" · "));
+  txt("stats",count?"Frames with projected lights "+count.light_frames+" / "+scene.processed+" · STOP "+count.stop_frames+" · Wait guides "+count.with_wait_guide:
+      "Single pair from the AlpaSim calibration fixture. Each camera uses its own interpolated pose.");
+  txt("paired",scene.paired?"Matching ID in both views · lights "+scene.paired.light_frames+" frames · STOP "+scene.paired.stop_frames+" frames":"");
+  setFrame(idx);
+}
+function setFrame(n){
+  idx=(n+scene.frames.length)%scene.frames.length;
+  const f=frame(),v=view(),[w,h]=scene.cameras[cam].image_wh;
+  el("frame").value=idx;txt("progress",(idx+1)+" / "+scene.frames.length);
+  txt("clock","+"+f.time_s.toFixed(1)+" s   ·   "+(v.sample_camera_stamp_us?String(v.sample_camera_stamp_us)+"000":f.stamp_ns)+" ns");
+  txt("timing",v.pose_mode==="rolling_estimate"?"Rolling estimate":"Shutter close");
+  for(const k of ["frame","play","back","forward"])el(k).disabled=scene.frames.length===1;
+  el("viewport").style.aspectRatio=w+"/"+h;
+  el("marks").setAttribute("viewBox","0 0 "+w+" "+h);
+  const ticket=++token;
+  loaded=false;
+  el("photo").style.visibility="hidden";txt("error","Loading frame…");hide("error",false);
+  if(!tag&&v.hits.length)tag=v.hits[0].tag;
+  redraw();
+  const pic=new Image();
+  pic.onload=()=>{
+    if(ticket!==token)return;
+    if(pic.naturalWidth!==w||pic.naturalHeight!==h){
+      txt("error","Image resolution differs from the recording index. Overlay disabled.");pause();return;
+    }
+    loaded=true;el("photo").src=pic.src;el("photo").style.visibility="visible";
+    hide("error",true);overlay();magnify();
+    if(playing!==null)playing=setTimeout(()=>setFrame(idx+1),250);
+  };
+  pic.onerror=()=>{
+    if(ticket!==token)return;
+    txt("error","Image unavailable. Keep the report near the recording or rebuild with --portable.");pause();
+  };
+  pic.src=v.src;
+}
+function redraw(){
+  const v=view(),objects=scene.objects;
+  const current=new Set(v.hits.map(h=>h.tag));
+  txt("inFrame",current.size+" in frame · "+Object.keys(objects).length+" mapped");
+  el("object").replaceChildren();
+  opt("object","","Select a map object");
+  for(const id of [...current,...Object.keys(objects).filter(t=>!current.has(t))]){
+    const obj=objects[id];
+    opt("object",id,id+" · "+names[obj.kind]+" · "+obj.map_id+(current.has(id)?"":" · outside"));
+  }
+  el("object").value=tag;el("object").disabled=!Object.keys(objects).length;
+  const obj=objects[tag],h=hit();
+  const empty=scene.status==="NO_MAP_OBJECTS";
+  txt("hint",empty?"No usable light or sign geometry in this map. Inspect road markings and wait lines.":
+      !v.hits.length?"No map centers project into this frame.":"");
+  txt("title",obj?String(obj.category).replace(/^TRAFFIC_(SIGN|LIGHT)_/,"").replaceAll("_"," "):
+      empty?"No mapped controls":"Choose a marker");
+  txt("coords",h?h.distance_m.toFixed(1)+" m · ("+h.uv.map(a=>a.toFixed(1)).join(", ")+") px"+
+      (h.box?" · "+Math.round(h.box[2]-h.box[0])+" × "+Math.round(h.box[3]-h.box[1])+" px":""):
+      obj?"Center outside this camera view":"");
+  txt("link",obj?(obj.lanes.length?obj.lanes.length+" linked lane"+(obj.lanes.length===1?"":"s"):"No verified lane link"):
+      "The map does not establish what is visible in the image.");
+  el("laneList").replaceChildren();
+  for(const id of obj?.lanes||[]){
+    const a=scene.lanes[id],node=document.createElement("div");
+    node.className="lane";
+    node.textContent=id+" · "+String(a.direction).replaceAll("_"," ")+(a.wait.length?" · wait "+a.wait.join(", "):"");
+    el("laneList").append(node);
+  }
+  overlay();bev();magnify();
+}
+function overlay(){
+  const [w]=scene.cameras[cam].image_wh,u=w/960;
+  const svg=[];
+  if(!loaded){el("marks").innerHTML="";return}
+  if(el("guides").checked)for(const g of view().guides){
+    svg.push('<path fill="none" stroke="#8bf4ca" stroke-width="'+2.1*u+'" d="'+path(g.points)+'"/>');
+  }
+  for(const p of [...view().hits].sort((a,b)=>Number(a.tag===tag)-Number(b.tag===tag))){
+    const [x,y]=p.uv,sel=p.tag===tag,c=colors[scene.objects[p.tag].kind],b=p.box;
+    svg.push('<g data-tag="'+p.tag+'" stroke="'+c+'" fill="none" stroke-width="'+(sel?2.4:1.5)*u+'">');
+    if(el("boxes").checked&&b)svg.push('<rect x="'+b[0]+'" y="'+b[1]+'" width="'+(b[2]-b[0])+'" height="'+(b[3]-b[1])+'"/>');
+    if(el("centers").checked){
+      svg.push('<circle cx="'+x+'" cy="'+y+'" r="'+(sel?10:5)*u+'" fill="transparent"/>');
+      if(sel||el("numbers").checked){
+        const a=Math.max(0,Math.min(w-47*u,x+8*u)),top=y<28*u?y+7*u:y-27*u;
+        svg.push('<rect x="'+a+'" y="'+top+'" width="'+46*u+'" height="'+20*u+'" rx="'+4*u+'" stroke="none" fill="#0b111fea"/>',
+            '<text x="'+(a+4*u)+'" y="'+(top+15*u)+'" font-family="monospace" font-size="'+14*u+'" font-weight="bold" stroke="none" fill="'+c+'">'+p.tag+'</text>');
+      }
+    }
+    svg.push('</g>');
+  }
+  el("marks").innerHTML=svg.join("");
+}
+function bev(){
+  const [ex,ey]=frame().xyz, ang=frame().yaw, sn=Math.sin(ang),cs=Math.cos(ang), obj=scene.objects[tag];
+  const span=Math.max(64,obj?Math.ceil(Math.hypot(obj.xyz[0]-ex,obj.xyz[1]-ey)/14)*16:0),s=400/span;
+  txt("scale",2*span+" × "+2*span+" m");
+  el("ruler").setAttribute("d","M21 767v6h"+(s*10)+"v-6");
+  for(const k of ["width","height"])el("grid").setAttribute(k,10*s);
+  el("grid").setAttribute("x",400);el("grid").setAttribute("y",400);
+  el("pattern").setAttribute("d","M0 "+10*s+"V0H"+10*s);
+  el("world").setAttribute("transform","translate(400 400) matrix("+[sn*s,-cs*s,-cs*s,-sn*s,0,0].join(" ")+") translate("+(-ex)+" "+(-ey)+")");
+  el("roads").setAttribute("stroke-width",1.4/s);
+  el("edges").setAttribute("stroke-width",2.2/s);
+  let lines="",dots="";
+  const linkedWait=new Set();
+  for(const id of obj?.lanes||[]){
+    const a=scene.lanes[id];
+    lines+='<path stroke="#88e9c8" stroke-width="'+4/s+'" d="'+path(a.left)+path(a.right)+'"/>';
+    for(const w of a.wait)linkedWait.add(w);
+  }
+  if(el("guides").checked)for(const [id,v] of Object.entries(scene.waiting)){
+    const linked=linkedWait.has(id);
+    lines+='<path d="'+path(v.points)+'" stroke="'+(linked?"#fff":v.implicit?"#8a76ae":"#ffdd81")+'" stroke-width="'+(linked?6:3)/s+'"'+(v.implicit?' stroke-dasharray="'+6/s+' '+4/s+'"':"")+'/>';
+  }
+  const active=new Set(view().hits.map(p=>p.tag));
+  for(const [id,obj] of Object.entries(scene.objects).sort(([a],[b])=>Number(a===tag)-Number(b===tag))){
+    const dx=obj.xyz[0]-ex,dy=obj.xyz[1]-ey;
+    const x=400+s*(sn*dx-cs*dy),y=400-s*(cs*dx+sn*dy);
+    if(Math.min(x,y,800-x,800-y)<0)continue;
+    const sel=id===tag,color=colors[obj.kind];
+    dots+='<g data-tag="'+id+'"><circle cx="'+x+'" cy="'+y+'" r="'+(sel?9:5)+'" fill="'+(active.has(id)?color:"#0b121f")+'" stroke="'+color+'" stroke-width="2"/>';
+    if(sel)dots+='<circle cx="'+x+'" cy="'+y+'" r="15" fill="none" stroke="#fff" stroke-width="2"/><text x="'+Math.min(737,x+17)+'" y="'+Math.max(23,y-15)+'" fill="#fff" stroke="#0b121f" stroke-width="5" paint-order="stroke" font-family="monospace" font-size="20">'+id+'</text>';
+    dots+='</g>';
+  }
+  el("links").innerHTML=lines;el("symbols").innerHTML=dots;
+}
+function clearMeasurement(){
+  hide("measure",true);el("clear").disabled=true;
+  txt("residual","Click the observed center in the crop to measure pixel offset.");
+}
+function magnify(){
+  const h=hit();clearMeasurement();
+  hide("noimg",!!h&&loaded);hide("crop",!h||!loaded);hide("reticle",!h||!loaded||!el("cross").checked);
+  txt("noimg",!tag?"Select a projected center":!h?"Outside this camera view":"Waiting for the image");
+  if(!h||!loaded)return;
+  const z=+el("zoom").value,c=el("crop");c.src=el("photo").src;
+  c.style.width=scene.cameras[cam].image_wh[0]*z+"px";
+  c.style.left="calc(50% - "+h.uv[0]*z+"px)";c.style.top="calc(50% - "+h.uv[1]*z+"px)";
+}
+el("loupe").onclick=event=>{
+  const h=hit();if(!loaded||!h)return;
+  const b=el("loupe").getBoundingClientRect(),z=+el("zoom").value;
+  const dx=(event.clientX-b.left-b.width/2)/z,dy=(event.clientY-b.top-b.height/2)/z;
+  const [w,ht]=scene.cameras[cam].image_wh;
+  if(h.uv[0]+dx<0||h.uv[1]+dy<0||h.uv[0]+dx>=w||h.uv[1]+dy>=ht)return;
+  hide("measure",false);el("clear").disabled=false;
+  el("measure").style.left="calc(50% + "+dx*z+"px)";el("measure").style.top="calc(50% + "+dy*z+"px)";
+  txt("residual","Observed − projected · Δu "+dx.toFixed(1)+" · Δv "+dy.toFixed(1)+" · "+Math.hypot(dx,dy).toFixed(1)+" px");
+};
+function pause(){clearTimeout(playing);playing=null;txt("play","Play")}
+function step(n){pause();setFrame(n)}
+for(const k of ["wide","tele"])el(k).onclick=()=>{pause();setCamera("front_"+k)};
+for(const k of ["light","stop","sign","guide"])el(k).onclick=()=>{
+  const found=jump(k,idx+1);if(found){tag=found[1];step(found[0])}
+};
+for(const k of ["map","marks"])el(k).onclick=e=>{
+  const t=e.target.closest("[data-tag]");if(t){pause();focusOn(t.dataset.tag)}
+};
+for(const k of ["centers","boxes","numbers","guides"])el(k).onchange=()=>{overlay();bev()};
+el("object").onchange=e=>{pause();focusOn(e.target.value)};
+el("zoom").onchange=magnify;el("cross").onchange=magnify;el("clear").onclick=clearMeasurement;
+el("back").onclick=()=>step(idx-1);el("forward").onclick=()=>step(idx+1);
+el("frame").oninput=e=>step(+e.target.value);el("scene").onchange=e=>chooseScene(+e.target.value);
+el("play").onclick=()=>{
+  if(playing!==null)pause();
+  else{txt("play","Pause");playing=setTimeout(()=>setFrame(idx+1),1)}
+};
+document.addEventListener("keydown",e=>{
+  if(["SELECT","INPUT"].includes(e.target.tagName)||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();step(idx+(e.key==="ArrowLeft"?-1:1))}
+});
+scenes.forEach((s,i)=>opt("scene",i,s.clip_id));
+const first=scenes.findIndex(s=>s.frames.some(f=>keys.some(k=>f.cameras[k].hits.some(h=>s.objects[h.tag].kind!=="sign"))));
+chooseScene(first<0?0:first);
+</script>
+</body>
+</html>

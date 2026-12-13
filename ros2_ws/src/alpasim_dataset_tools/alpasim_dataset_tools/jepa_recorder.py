@@ -6,6 +6,7 @@ import time
 
 from . import capture_identity as ci
 from . import data_batch_recorder as base
+from . import jepa_map_store as maps
 from .jepa_asl import recover
 from .jepa_sync import CAMERAS, PROFILE, state_gaps, states, synchronize
 
@@ -173,11 +174,27 @@ class SixCameraRecorder(base.DatasetBatchRecorder):
                     raise ValueError(
                         "Static geometry scene, frame or artifact mismatch"
                     )
-                shutil.copytree(store, clip / "static_raw")
+                shutil.copytree(store, maps.destination(clip, "mesh"))
                 report["static_available"] = True
             checks["static_policy"] = (
                 report["static_available"] or not ident["require_static"]
             )
+            if "bev_split" in ident:
+                checks["map_raw_verified"] = False
+                report["required_checks"].append("map_raw_verified")
+                data = maps.publish(
+                    maps.stage_path(self.output_root, ident),
+                    clip,
+                    ident,
+                    ident["bev_split"],
+                )
+                report["map_raw"] = {
+                    "format": data["format"],
+                    "split": data["split"],
+                    "map_status": data["map_status"],
+                    "bytes": data["bytes"],
+                }
+                checks["map_raw_verified"] = True
             ci.atomic_json(
                 clip / "capture.json",
                 dict(
@@ -188,8 +205,11 @@ class SixCameraRecorder(base.DatasetBatchRecorder):
                 ),
             )
         except (OSError, KeyError, ValueError, TypeError, OverflowError) as exc:
-            report["sync_error"] = str(exc)
-            checks["six_way_sync"] = False
+            if checks.get("map_raw_verified") is False:
+                report["map_error"] = str(exc)
+            else:
+                report["sync_error"] = str(exc)
+                checks["six_way_sync"] = False
             self.get_logger().error(f"Clip rejected: {exc}")
         report["valid"] = all(checks[k] for k in report["required_checks"])
         self.get_logger().info(

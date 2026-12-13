@@ -18,9 +18,11 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import edge_host as h
+import jepa_maps as maps
 import ros_docker
 import run_gt_dataset_streaming_static_occupancy as legacy
 from alpasim_dataset_tools import capture_identity as ci
+from alpasim_dataset_tools import jepa_map_store as store
 from alpasim_dataset_tools.jepa_sync import CAMERAS, PROFILE
 
 SCRIPTS = h.SCRIPTS
@@ -60,6 +62,11 @@ def parse(args=None):
         help="Reject assets without usable static columns",
     )
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument(
+        "--bev-v2",
+        action="store_true",
+        help="Pin V2 resources and retain original maps, independently of static mesh support",
+    )
     p.add_argument(
         "--jpeg-quality", default=90, type=int, choices=range(1, 101), metavar="1..100"
     )
@@ -403,6 +410,8 @@ def prepare(a, manifest, row, work):
         "--result-json",
         str(work / "preflight.json"),
     ]
+    if "bev_revision" in row:
+        command.extend(["--download-commit", maps.src.COMMITS[row["bev_revision"]]])
     code = legacy.run_child(
         command,
         cwd=h.ROOT,
@@ -412,6 +421,8 @@ def prepare(a, manifest, row, work):
     if code:
         raise RuntimeError(f"Download/preflight status {code}")
     info = ci.read_json(work / "preflight.json")
+    if "bev_revision" in row and info.get("download_commit") != maps.src.COMMITS[row["bev_revision"]]:
+        raise ValueError("Preflight did not confirm the pinned HF commit")
     ready = legacy.wait_ready(a.raw, 20)
     if ready.get("recorder_version") != PROFILE:
         raise RuntimeError("Wrong recorder profile")
@@ -436,6 +447,14 @@ def prepare(a, manifest, row, work):
             v5_text=False,
         ),
     )
+    if "bev_split" in row:
+        pref = dict(
+            scene_id=row["scene_id"],
+            preferred_artifact_uuid=row["uuid"],
+            hf_revision=row["bev_revision"],
+            split=row["bev_split"],
+        )
+        ident["bev_split"] = maps.match(ident, pref)
     if a.require_static and not ident["has_static"]:
         raise ValueError(f"Missing mesh members: {info['missing_members']}")
     return ident
@@ -555,13 +574,25 @@ def collect_scene(a, manifest, entry, stack):
                 recording_uuid=sid,
             )
             stage = ci.control_dir(a.raw) / "geometry" / sid
+            path = (
+                work
+                / "nre-artifacts/all-usdzs"
+                / (identity["artifact_uuid"] + ".usdz")
+            )
+            map_stage = None
             try:
-                if identity["has_static"]:
-                    path = (
-                        work
-                        / "nre-artifacts/all-usdzs"
-                        / (identity["artifact_uuid"] + ".usdz")
+                if "bev_split" in identity:
+                    target = store.stage_path(a.raw, identity)
+                    if target.exists() or target.is_symlink():
+                        raise ValueError("Unexpected existing map stage")
+                    map_stage = target
+                    retained = maps.extract(path, target, identity, "preflight")
+                    print(
+                        f"V2 {identity['bev_split']} map={retained['map_status']} "
+                        f"members={len(retained['files'])} bytes={retained['bytes']}",
+                        flush=True,
                     )
+                if identity["has_static"]:
                     try:
                         extract_geometry(
                             path, stage, ci.read_json(work / "preflight.json")
@@ -571,6 +602,12 @@ def collect_scene(a, manifest, entry, stack):
                         print(attempts[-1], flush=True)
                         continue
                 result = run_scene(a, work, identity, stack)
+                if "bev_split" in identity:
+                    store.validate(
+                        store.location(a.raw / result["clip_id"], "raw"),
+                        identity,
+                        identity["bev_split"],
+                    )
             except (RuntimeError, ValueError, KeyError, OSError, TimeoutError) as exc:
                 legacy.append_report(
                     report, dict(**record, status="failed", details=str(exc))
@@ -581,6 +618,8 @@ def collect_scene(a, manifest, entry, stack):
                 )
                 return False
             finally:
+                if map_stage is not None and map_stage.is_dir() and not map_stage.is_symlink():
+                    shutil.rmtree(map_stage)
                 if stage.is_dir():
                     shutil.rmtree(stage)
             clip = result["clip_id"]
@@ -623,11 +662,31 @@ def collect(a):
         if not candidates:
             raise ValueError("Empty scene range")
         done = {r["scene_id"]: r for r in complete}
+        if getattr(a, "bev_v2", False):
+            candidates = maps.select_candidates(candidates, done)
+            choices = maps.selection()
+            missing_maps = []
+            for scene, _ in candidates:
+                if scene not in done:
+                    continue
+                folder = a.raw / done[scene]["clip_id"]
+                if not store.location(folder, "raw").exists():
+                    missing_maps.append(folder.name)
+                else:
+                    maps.verify_existing(folder, choices[scene])
+            if missing_maps:
+                message = (
+                    f"{len(missing_maps)} existing clips need map backfill. "
+                    "Run bash ros2_ws/scripts/jepa maps RAW START END."
+                )
+                if not a.dry_run:
+                    raise ValueError(message)
+                print(message, flush=True)
         if a.require_static:
             for scene, _ in candidates:
                 if scene in done:
                     clip = a.raw / done[scene]["clip_id"]
-                    if not (clip / "static_raw/columns.npz").is_file():
+                    if not (store.location(clip, "mesh") / "columns.npz").is_file():
                         raise ValueError(
                             f"{clip} has no static geometry. Use a separate root for strict collection."
                         )
