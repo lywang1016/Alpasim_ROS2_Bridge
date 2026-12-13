@@ -207,13 +207,13 @@ GT 回放的四终端启动命令见上文。`alpasim_planning` 还提供 `synth
 
 ```bash
 bash ros2_ws/scripts/jepa check
-bash ros2_ws/scripts/jepa collect "$HOME/data_NuRec_v3" --dry-run
-bash ros2_ws/scripts/jepa collect "$HOME/data_NuRec_v3" 1 2
-bash ros2_ws/scripts/jepa audit "$HOME/data_NuRec_v3"
-bash ros2_ws/scripts/jepa bev "$HOME/data_NuRec_v3" "$HOME/bev_NuRec_v3"
+bash ros2_ws/scripts/jepa collect "$HOME/data/data_NuRec_v3" --dry-run
+bash ros2_ws/scripts/jepa collect "$HOME/data/data_NuRec_v3" 1 2
+bash ros2_ws/scripts/jepa audit "$HOME/data/data_NuRec_v3"
+bash ros2_ws/scripts/jepa bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v3"
 ```
 
-`check` 检查 ROS、六路话题、依赖和五项合成测试。`--dry-run` 在数据根目录建立场景清单快照并显示选中数，不下载场景，不启动仿真。`1 2` 是综合清单的闭区间序号，不代表目录后缀。请先确认 `Selected` 的总数和打印的来源目录符合预期。试采两条可以同时检查场景切换和标定更新。
+`check` 检查 ROS、六路话题、依赖和合成测试。`--dry-run` 在数据根目录建立场景清单快照并显示选中数，不下载场景，不启动仿真。`1 2` 是综合清单的闭区间序号，不代表目录后缀。请先确认 `Selected` 的总数和打印的来源目录符合预期。试采两条可以同时检查场景切换和标定更新。
 
 一次 `collect` 自动管理 GT planner、共享 driver、无界面桥接、六路录制器和逐场景 Wizard。只需一个终端。沿用 `ros_sim` 的 GT、6791 端口、六路预设、非线性 MPC 和独立 Docker 子网。相机请求 1900 × 1080，10 Hz，快门 30 ms，实际宽高见各相机索引。每场最多 200 步，按数据本身的可用时长截断。仿真前段有 2.2 秒 GT 预热。执行轨迹可能与记录轨迹不同。保留路线几何，采集时关闭 V5 文字导航，不加载 Edge 权重。
 
@@ -222,9 +222,9 @@ bash ros2_ws/scripts/jepa bev "$HOME/data_NuRec_v3" "$HOME/bev_NuRec_v3"
 ### 全量采集及恢复
 
 ```bash
-bash ros2_ws/scripts/jepa collect "$HOME/data_NuRec_v3"
-bash ros2_ws/scripts/jepa audit "$HOME/data_NuRec_v3"
-bash ros2_ws/scripts/jepa bev "$HOME/data_NuRec_v3" "$HOME/bev_NuRec_v3"
+bash ros2_ws/scripts/jepa collect "$HOME/data/data_NuRec_v3"
+bash ros2_ws/scripts/jepa audit "$HOME/data/data_NuRec_v3"
+bash ros2_ws/scripts/jepa bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v3"
 ```
 
 同一命令可续跑。正常退出并通过校验的 `scene_id` 跳过，失败项按新目录号重试，已有原始 clip 不覆盖。旧四路入口继续沿用四路，请为六路使用新目录。Ctrl+C 可停止，未完成的 `.tmp` 不参与训练。使用终端复用器可在 SSH 断线后继续运行。试采后按 `Raw projection` 核对磁盘余量。这个估计仅按已完成 clip 的文件字节数外推，实际大小和渲染场景、文件系统、失败项、标签及临时空间有关。留出足够余量。
@@ -254,6 +254,25 @@ bash ros2_ws/scripts/jepa bev "$HOME/data_NuRec_v3" "$HOME/bev_NuRec_v3"
 - 默认接收条件包括六路标定与光学坐标正确、图片文件大小吻合、录制队列无丢弃及编码失败、地图身份一致、仿真成功且正常关闭、至少 150 个八流对齐帧、对齐覆盖率至少 95%、最长连续段至少 74 帧。覆盖率分母是最早到最晚收到的流时间之间的 10 Hz 格点数。阈值是这次试验的初始选择，不能证明传感器绝对无丢帧。
 - 失败先看 `reports/jepa_capture.csv`、`reports/logs/recorder.log`、`reports/logs/<recording_uuid>/` 以及 `test_clip_XXX.tmp/validation.json`。`audit` 只审计已完成目录，检查标定、时间索引、文件大小、身份、地图及静态几何，不逐张完整解码图像。接收不足时可以改用 `--pace 0.5`。成功项直接跳过，若已完成的数据后来损坏，先隔离损坏项再重采。
 
+### 六路对齐失败时的处理
+
+六路采集优先保留状态。仅给 `/clock`、`/alpasim/ego_state`、`/alpasim/actors/current` 使用深度 256 的 RELIABLE 订阅。图像使用 BEST_EFFORT，控制 ROS 图像传输压力。仿真结束后等待状态计数稳定，持续排空超过 45 秒的采集会标为中断。此策略无法恢复上游没有发送或未送达订阅队列的状态。
+
+`state_pairs` 是两个状态流可精确配对的时间点数，也是后续补图能达到的最高对齐帧数。`state_gap_max_ticks` 是最长连续缺失状态的格点数。各缺口详见 `validation.json` 的 `state_gaps.runs`，每步 0.1 秒。不要跨缺口构建训练样本。
+
+仿真成功结束后，录制器检查自车和周车都有状态的时间点。如果缺少相机图片，会在清理本场临时目录前从同一 rollout 的 ASL 查找原图。仅使用场景、资源 UUID、仿真会话、相机、尺寸和快门结束时间均匹配的原图，按相同 JPEG 配置保存，不插值、不借用邻帧。原有质量要求保持不变。其他 planner 和原四路录制逻辑不受影响。
+
+`validation.json` 中的 `camera_statistics` 是 ROS 录制器接收和保存的计数，`camera_recovery` 记录从 ASL 找回的数量，`sync` 和 `coverage_details` 对应最终检查。恢复的图片在 `timestamps.jsonl` 中标记 `source=rollout.asl`，文件编号可能和时间顺序不同，请以时间索引为准。现场日志找不到精确匹配时，仍按已有数据检查。旧版已清理的 ASL 无法用来补图。
+
+如遇 `sufficient_coverage` 失败，可单独导出纯 BEV 标签。此入口读取正常完成的 clip，也读取已正常结束、身份验证成功且仅因覆盖率失败的 `.tmp`。不会将它们改成采集成功。中断、地图或场景错配等记录会跳过。按 scene_id 去重，完整 clip 优先。输出目录与普通标签目录分开，只有 `windows_bev.csv` 可用于训练，`image_rows` 全部为 `None`。`static_available=false` 表示本场缺少静态 mesh，依然可能包含矢量地图和参与者。
+
+```bash
+bash ros2_ws/scripts/jepa audit "$HOME/data/data_NuRec_v3" --bev-only
+bash ros2_ws/scripts/jepa bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v3_states" --bev-only
+```
+
+需重新试采六路时，保留现有目录，原命令加 `--pace 0.5` 可减轻主机压力。重试生成新的 clip 序号，按 `scene_id` 对比结果。纯 BEV 导出和原来的采集状态独立。
+
 ### 离线标签和训练窗口
 
 `bev` 只读取 raw，输出到独立目录。默认 256 × 256，每格 0.5 m，自车居中。可用 `--size 320 --mpp 0.4 --history 10 --future 64 --stride 2` 等参数生成另一版。已有同一来源、同一配置的标签可跳过重建。换参数请换输出目录。`summary.json` 中 `errors` 应为 0。失败时带 `.partial.csv` 的索引仅供排查，修好后重跑。
@@ -277,7 +296,7 @@ from pathlib import Path
 sys.path.insert(0, "ros2_ws/src/alpasim_dataset_tools")
 from alpasim_dataset_tools.jepa_grid import load_window
 
-root = Path.home() / "bev_NuRec_v3"
+root = Path.home() / "data" / "bev_NuRec_v3"
 with (root / "windows_bev.csv").open() as stream:
     row = next(csv.DictReader(stream))
 window = load_window(root / row["clip_id"], int(row["anchor"]))

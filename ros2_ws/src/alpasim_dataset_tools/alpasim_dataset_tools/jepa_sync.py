@@ -101,6 +101,21 @@ def segments(stamps):
         yield start, len(stamps)
 
 
+def state_gaps(summary):
+    """Describe missing state pairs on the same grid used for acceptance."""
+    gaps = summary["missing_ns"]
+    stamps = sorted(set(gaps["ego"]) | set(gaps["actors"]))
+    runs = [
+        {"first_ns": stamps[a], "last_ns": stamps[b - 1], "ticks": b - a}
+        for a, b in segments(stamps)
+    ]
+    return dict(
+        missing=len(stamps),
+        longest=max((r["ticks"] for r in runs), default=0),
+        runs=runs,
+    )
+
+
 def synchronize(clip, tables=None):
     """Join on exact shutter-close stamps. Never infer time from a file number."""
     if tables is None:

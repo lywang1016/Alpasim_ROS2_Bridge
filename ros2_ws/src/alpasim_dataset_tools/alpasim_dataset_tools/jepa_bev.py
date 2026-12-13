@@ -6,6 +6,7 @@ import argparse
 import csv
 import json
 import os
+import re
 import shutil
 import struct
 import sys
@@ -20,7 +21,52 @@ from . import jepa_grid as grid
 from .jepa_sync import CAMERAS, PROFILE, lines, states, synchronize
 
 
-def inspect_clip(clip, identity):
+def coverage_only(raw, complete):
+    """Admit finalized, coverage-only failures to an isolated state-only export."""
+    seen = {row["scene_id"] for row in complete}
+    candidates = [
+        p
+        for p in raw.glob("test_clip_*.tmp")
+        if re.fullmatch(r"test_clip_[0-9]+\.tmp", p.name) and not p.is_symlink()
+    ]
+    for clip in sorted(
+        candidates, key=lambda p: int(p.stem.split("_")[-1]), reverse=True
+    ):
+        try:
+            identity = ci.validate_identity(ci.read_json(clip / "scene_identity.json"))
+            report = ci.read_json(clip / "validation.json")
+            meta = ci.read_json(clip / "metadata.json")
+            checks = report["checks"]
+            failed = {k for k in report["required_checks"] if checks[k] is not True}
+            if (
+                identity["state"] != "invalid"
+                or identity["clip_id"] != clip.stem
+                or identity["scene_verified"] is not True
+                or meta["status"] != "invalid"
+                or report["valid"] is not False
+                or failed != {"sufficient_coverage"}
+                or not all(
+                    checks[k] is True
+                    for k in (
+                        "wizard_and_session_finished",
+                        "recording_finished_normally",
+                        "source_scene_matches_map",
+                        "unique_source_scene",
+                        "six_way_sync",
+                        "static_policy",
+                    )
+                )
+                or report["map_scene_id"] != identity["scene_id"]
+                or identity["scene_id"] in seen
+            ):
+                continue
+            seen.add(identity["scene_id"])
+            yield identity
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            print(f"Skip unverified {clip.name}: {exc}", file=sys.stderr)
+
+
+def inspect_clip(clip, identity, *, bev_only=False):
     meta = ci.read_json(clip / "metadata.json")
     if meta["dataset_format_version"] != PROFILE or tuple(
         meta["camera_names"]
@@ -28,7 +74,14 @@ def inspect_clip(clip, identity):
         raise ValueError("Expected a six-camera JEPA recording")
     report = ci.read_json(clip / "validation.json")
     capture = ci.read_json(clip / "capture.json")
-    if not report["valid"] or not report["checks"]["wizard_and_session_finished"]:
+    recovered = (
+        bev_only
+        and identity.get("state") == "invalid"
+        and clip.name == identity["clip_id"] + ".tmp"
+    )
+    if (not report["valid"] and not recovered) or not report["checks"][
+        "wizard_and_session_finished"
+    ]:
         raise ValueError("Incomplete recording")
     for record in (meta, report):
         for k in ("scene_id", "recording_uuid", "artifact_uuid"):
@@ -52,7 +105,7 @@ def inspect_clip(clip, identity):
         or summary != report["sync"]
     ):
         raise ValueError("Raw timestamps/images differ from finalized index")
-    image_index = {r["stamp_ns"]: k for k, r in enumerate(rows)}
+    image_index = {} if bev_only else {r["stamp_ns"]: k for k, r in enumerate(rows)}
     aligned = [
         dict(stamp_ns=t, frame_row=image_index.get(t, -1))
         for t in sorted(messages["ego"].keys() & messages["actors"].keys())
@@ -135,7 +188,7 @@ def build_arrays(messages, rows, vmap, mesh, cfg):
 
 
 def produce(out, clip, identity, rows, vmap, mesh, cfg, messages):
-    dest = out / clip.name
+    dest = out / identity["clip_id"]
     if dest.exists():
         meta = ci.read_json(dest / "meta.json")
         if (
@@ -157,7 +210,9 @@ def produce(out, clip, identity, rows, vmap, mesh, cfg, messages):
     arrays = build_arrays(messages, rows, vmap, mesh, cfg)
     meta = dict(
         config=cfg,
-        clip=clip.name,
+        clip=identity["clip_id"],
+        raw_directory=clip.name,
+        source_passed_six_camera_capture=not clip.name.endswith(".tmp"),
         scene_id=identity["scene_id"],
         artifact_uuid=identity["artifact_uuid"],
         recording_uuid=identity["recording_uuid"],
@@ -192,7 +247,16 @@ def run(a):
         raise ValueError(f"No raw directory {raw}")
     ids = ci.scan_complete_clips(raw)
     unfinished = list(raw.glob("test_clip_*.tmp"))
-    print(f"{len(ids)} completed. Ignoring {len(unfinished)} incomplete directories.")
+    if a.bev_only:
+        extra = list(coverage_only(raw, ids))
+        print(
+            f"{len(ids)} completed, {len(extra)} coverage-only clips for BEV. No image windows will be exported."
+        )
+        ids.extend(extra)
+    else:
+        print(
+            f"{len(ids)} completed. Ignoring {len(unfinished)} incomplete directories."
+        )
     if not ids:
         raise ValueError(
             "No completed clips. Check reports/logs/recorder.log and *.tmp/validation.json."
@@ -205,11 +269,19 @@ def run(a):
         meters_per_pixel=a.mpp,
         size=a.size,
     )
+    if a.bev_only:
+        cfg["bev_only"] = True
     out = a.out
     if out:
         if raw.is_relative_to(out) or out.is_relative_to(raw):
             raise ValueError("Use separate sibling output and raw roots")
         out.mkdir(parents=True, exist_ok=True)
+        if (out / "summary.json").exists() and ci.read_json(out / "summary.json")[
+            "config"
+        ] != cfg:
+            raise ValueError(
+                "Different output settings. Use a new label directory for --bev-only."
+            )
     totals = dict(
         frames=0,
         aligned_six=0,
@@ -223,9 +295,12 @@ def run(a):
     all_windows = []
     paired_windows = []
     for info in ids:
-        clip = raw / info["clip_id"]
+        recovered = a.bev_only and info.get("state") == "invalid"
+        clip = raw / (info["clip_id"] + (".tmp" if recovered else ""))
         try:
-            rows, s, vmap, mesh, messages = inspect_clip(clip, info)
+            rows, s, vmap, mesh, messages = inspect_clip(
+                clip, info, bev_only=a.bev_only
+            )
             if out:
                 valid = produce(out, clip, info, rows, vmap, mesh, cfg, messages)
             else:
@@ -240,7 +315,7 @@ def run(a):
             paired = 0
             for k in valid:
                 row = (
-                    clip.name,
+                    info["clip_id"],
                     info["scene_id"],
                     info["recording_uuid"],
                     k,
@@ -280,6 +355,8 @@ def run(a):
     if out:
         names = []
         for name, index in (("windows", paired_windows), ("windows_bev", all_windows)):
+            if a.bev_only and name == "windows":
+                continue
             target = out / (name + (".partial.csv" if totals["errors"] else ".csv"))
             tmp = target.with_suffix(".tmp")
             with tmp.open("w", newline="", encoding="utf8") as stream:
@@ -316,6 +393,11 @@ def cli(args=None):
     p.add_argument("mode", choices=["audit", "bev"])
     p.add_argument("raw", type=Path)
     p.add_argument("out", type=Path, nargs="?")
+    p.add_argument(
+        "--bev-only",
+        action="store_true",
+        help="Only output state-based windows. Include finalized clips that failed solely on camera coverage.",
+    )
     p.add_argument("--history", type=int, default=10)
     p.add_argument("--future", type=int, default=64)
     p.add_argument("--stride", type=int, default=1)

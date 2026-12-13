@@ -653,6 +653,9 @@ class DatasetBatchRecorder(Node):
         finally:
             self._recorder_lease.close()
 
+    def _stream_qos(self, topic):
+        return self.reliable_qos
+
     def _create_subscriptions(self) -> None:
         self._subscription_handles.append(
             self.create_subscription(
@@ -664,7 +667,7 @@ class DatasetBatchRecorder(Node):
         )
         self._subscription_handles.append(
             self.create_subscription(
-                Clock, "/clock", self._clock_callback, self.reliable_qos
+                Clock, "/clock", self._clock_callback, self._stream_qos("/clock")
             )
         )
         self._subscription_handles.append(
@@ -709,7 +712,7 @@ class DatasetBatchRecorder(Node):
                     lambda msg, topic_name=topic: (
                         self._dynamic_message_callback(msg, topic_name)
                     ),
-                    self.reliable_qos,
+                    self._stream_qos(topic),
                 )
             )
 

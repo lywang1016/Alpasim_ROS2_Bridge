@@ -467,7 +467,12 @@ def run_scene(a, work, identity, stack):
                     code = code or 1
                 ci.atomic_json(
                     ci.control_dir(a.raw) / "results" / (sid + ".json"),
-                    dict(exit_code=code, recording_uuid=sid, wall_time=time.time()),
+                    dict(
+                        exit_code=code,
+                        recording_uuid=sid,
+                        wall_time=time.time(),
+                        wizard_run=run.name,
+                    ),
                 )
                 if code:
                     if (run / "docker-compose.yaml").is_file():
@@ -482,12 +487,45 @@ def run_scene(a, work, identity, stack):
                         and not ci.receipt_path(a.raw, sid).is_file()
                     ):
                         raise RuntimeError(f"Wizard exit {code} before recording")
-                result = legacy.wait_receipt(a.raw, identity, 90)
+                try:
+                    result = legacy.wait_receipt(a.raw, identity, 240)
+                except RuntimeError as exc:
+                    receipt_path = ci.receipt_path(a.raw, sid)
+                    if receipt_path.is_file():
+                        receipt = ci.read_json(receipt_path)
+                        clip = receipt.get("clip_id", "")
+                        if (
+                            receipt.get("recording_uuid") == sid
+                            and clip.startswith("test_clip_")
+                            and clip[10:].isdigit()
+                        ):
+                            validation = a.raw / (clip + ".tmp") / "validation.json"
+                            if validation.is_file():
+                                report = ci.read_json(validation)
+                                raise RuntimeError(
+                                    f"{clip}.tmp {receipt.get('failed_checks')} {details_for(report)}"
+                                ) from exc
+                    raise
                 if code:
                     raise RuntimeError(f"Wizard exit {code}")
                 return result
             finally:
                 ci.atomic_json(ci.active_path(a.raw), {**identity, "state": "closed"})
+
+
+def details_for(report):
+    s = report.get("sync", {})
+    if not s:
+        return str(report.get("sync_error", "see validation.json"))
+    repair = report.get("camera_recovery", {})
+    gaps = report.get("state_gaps", {})
+    return (
+        f"six={s['matched']}/{s['expected_span']} coverage={s['coverage']:.1%} longest={s['longest_run']} "
+        f"state_pairs={report.get('state_pairs', '?')} static={report.get('static_available')} "
+        f"state_gap_max_ticks={gaps.get('longest', '?')} "
+        f"asl_recovered={repair.get('recovered', 0)}/{repair.get('requested', 0)} "
+        f"{repair.get('error', '')}"
+    ).strip()
 
 
 def collect_scene(a, manifest, entry, stack):
@@ -547,7 +585,7 @@ def collect_scene(a, manifest, entry, stack):
                     shutil.rmtree(stage)
             clip = result["clip_id"]
             summary = ci.read_json(a.raw / clip / "validation.json")
-            details = f"{summary['sync']['matched']} aligned frames, static={summary['static_available']}"
+            details = details_for(summary)
             legacy.append_report(
                 report, dict(**record, status="success", details=details, clip_id=clip)
             )
@@ -665,7 +703,7 @@ if __name__ == "__main__":
                 [
                     sys.executable,
                     "-c",
-                    "import huggingface_hub,scipy,yaml,alpasim_utils.static_environment",
+                    "import huggingface_hub,scipy,yaml,alpasim_utils.static_environment,alpasim_grpc.v0.logging_pb2",
                 ],
                 check=True,
             )

@@ -6,7 +6,8 @@ import time
 
 from . import capture_identity as ci
 from . import data_batch_recorder as base
-from .jepa_sync import CAMERAS, PROFILE, synchronize
+from .jepa_asl import recover
+from .jepa_sync import CAMERAS, PROFILE, state_gaps, states, synchronize
 
 
 class SixCameraRecorder(base.DatasetBatchRecorder):
@@ -15,6 +16,25 @@ class SixCameraRecorder(base.DatasetBatchRecorder):
     request_filtered_static = False
     calibration_key = "all_six_calibrations"
     images_key = "all_six_cameras_saved_images"
+
+    _state_topics = ("/clock", "/alpasim/ego_state", "/alpasim/actors/current")
+
+    def _create_subscriptions(self):
+        # Buffer a whole 200-step clip for the small state streams only. Avoid
+        # imposing reliable DDS delivery of 6 x 1080p images on the bridge.
+        self._state_qos = base.QoSProfile(
+            reliability=base.ReliabilityPolicy.RELIABLE,
+            durability=base.DurabilityPolicy.VOLATILE,
+            history=base.HistoryPolicy.KEEP_LAST,
+            depth=256,
+        )
+        self.sensor_qos.reliability = base.ReliabilityPolicy.BEST_EFFORT
+        super()._create_subscriptions()
+
+    def _stream_qos(self, topic):
+        if topic in self._state_topics:
+            return self._state_qos
+        return super()._stream_qos(topic)
 
     def __init__(self):
         super().__init__()
@@ -26,12 +46,37 @@ class SixCameraRecorder(base.DatasetBatchRecorder):
         # arrives after the driver opens the session.
         with self._lifecycle_lock:
             self._calibration_cache.clear()
+            self._wizard_run = None
             self.ended_at = None
             super()._start_session()
 
+    @classmethod
+    def _counts(cls, session):
+        return tuple(session.topic_counts.get(t, 0) for t in cls._state_topics)
+
     def _stop_session(self):
-        # Do not accept a clip just because the RPC session closed.
-        self.ended_at = time.monotonic()
+        # Session close may overtake queued state messages on other topics.
+        if self._session is not None and self.ended_at is None:
+            self.ended_at = time.monotonic()
+            self._drain_counts = self._counts(self._session)
+            self._last_progress = None
+
+    def _draining(self, session):
+        now = time.monotonic()
+        counts = self._counts(session)
+        if counts != self._drain_counts:
+            self._drain_counts = counts
+            self._last_progress = now
+        since = self.ended_at if self._last_progress is None else self._last_progress
+        if now - since >= 1.0:
+            return False
+        if now - self.ended_at >= 45.0:
+            session.interrupted = True
+            self.get_logger().warning(
+                "Still receiving states after 45s. Rejecting this clip."
+            )
+            return False
+        return True
 
     def _check_finish(self):
         session = self._session
@@ -46,11 +91,12 @@ class SixCameraRecorder(base.DatasetBatchRecorder):
             if time.time() - info["wall_time"] < 8:
                 return
             session.interrupted = True
-        elif time.monotonic() - self.ended_at < 1.0:
+        elif self._draining(session):
             return
         if info["recording_uuid"] != sid or info["exit_code"] != 0:
             session.interrupted = True
         self.ended_at = None
+        self._wizard_run = info.get("wizard_run") if not session.interrupted else None
         self._last_clip_active = False
         super()._stop_session()
 
@@ -73,7 +119,21 @@ class SixCameraRecorder(base.DatasetBatchRecorder):
                 raise ValueError(
                     "Run the six-camera collection command with a new output root"
                 )
-            rows, summary = synchronize(clip)
+            messages = states(clip)
+            rows, summary = synchronize(clip, messages)
+            common = messages["ego"].keys() & messages["actors"].keys()
+            if not session.interrupted and self._wizard_run:
+                repair = recover(session, summary, common, self._wizard_run)
+                report["camera_recovery"] = repair
+                if repair.get("error"):
+                    self.get_logger().warning(f"Cannot use ASL: {repair['error']}")
+                if repair["recovered"]:
+                    rows, summary = synchronize(clip, messages)
+                self.get_logger().info(
+                    f"Exact ASL images recovered {repair['recovered']}/{repair['requested']}"
+                )
+            report["state_pairs"] = len(common)
+            report["state_gaps"] = state_gaps(summary)
             report["sync"] = summary
             with (clip / "frames.jsonl").open("w", encoding="utf8") as f:
                 for row in rows:
@@ -84,6 +144,18 @@ class SixCameraRecorder(base.DatasetBatchRecorder):
                 and summary["longest_run"] >= ident["min_run"]
                 and len(rows) >= ident["min_frames"]
             )
+            report["coverage_details"] = {
+                k: dict(
+                    value=summary[k],
+                    minimum=ident[limit],
+                    passed=summary[k] >= ident[limit],
+                )
+                for k, limit in (
+                    ("coverage", "min_coverage"),
+                    ("matched", "min_frames"),
+                    ("longest_run", "min_run"),
+                )
+            }
             report["static_available"] = False
             if ident["has_static"]:
                 store = (

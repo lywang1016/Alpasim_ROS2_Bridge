@@ -13,8 +13,10 @@ def launch(argv):
         print(
             "bash ros2_ws/scripts/jepa collect RAW [START END] [--dry-run] [--require-static]"
         )
-        print("bash ros2_ws/scripts/jepa audit RAW")
-        print("bash ros2_ws/scripts/jepa bev RAW OUTPUT [--history 10 --future 64]")
+        print("bash ros2_ws/scripts/jepa audit RAW [--bev-only]")
+        print(
+            "bash ros2_ws/scripts/jepa bev RAW OUTPUT [--history 10 --future 64] [--bev-only]"
+        )
         return
     mode, *args = argv
     if mode == "check" and not args:
