@@ -453,6 +453,33 @@ bash auto_annotation/run batch pilot "$dataset" --count 25 --require-mount /medi
 - `raw/capture_control/candidates.csv` 锁定采集时的资源清单。录制顺序沿用原始目录索引，场景以 `scene_id`、资源 UUID、版本核对，不按目录序号划分集合。缺少指定资源时会报告错误，不跨版本替换。
 - Ctrl+C 可中断。重复原命令后，已完成的场景按身份跳过采集。已发布的标注需通过原始数据指纹、标注版本、输出校验值和逐帧对齐检查才能复用。连续 3 次采集失败时采集端会提前停止。已完成的片段仍可处理，整批显示 `INCOMPLETE`。若时间戳覆盖不足，可以加 `--pace 0.5` 重试。离线识别使用 CPU，可设置 `--threads 4`。
 
+#### 离线续跑和地图兼容性
+
+已有试采清单且录制已完成时，使用下面两条命令。第一条只在既有清单内补标签，第二条进行逐帧复核。两条命令都不会启动 AlpaSim、ROS 或 Docker。缺少的场景保留为 missing，整批显示 INCOMPLETE。
+
+```bash
+dataset="/media/wly/Data/JEPA_NuRec_v3"
+bash auto_annotation/run batch pilot "$dataset" --no-capture --require-mount /media/wly/Data
+bash auto_annotation/run batch verify "$dataset" --require-mount /media/wly/Data
+xdg-open "$dataset/reports/verify/index.html"
+```
+
+| 地图状态 | 可用内容和限制 |
+| --- | --- |
+| PARQUET_LANES | 保留原有 ROS 几何和经核对的 Parquet 设施关联。没有共同车道 ID 的场景另做几何抽查。 |
+| XODR_ONLY | 校验 map/raw/map.xodr 与原始清单，使用同一场景下 map/vector_map.json 的地图坐标。保留可用的道路、车道边界、方向、等待线、交通参与者和明确的标志关联。灯色、灯与车道的关联、护栏与高路缘分类标为未知。 |
+| NO_CONFIRMED_LANES | 留在异常报告中。无有效车道多边形、地图身份不一致、校验失败或多份车道表互相冲突时不发布标签。 |
+
+XODR 中的道路坐标和信号引用保存在 signals 下的 map_links.json，供后续标定复核。仅使用 ROS 矢量图内部的显式 ID。标志只有中心位置时不推测三维框。前视检测保留在 signs.jsonl 中，无法确认关联的目标保持未分配。新采集的 OpenDRIVE 地图如有可验证的 T_world_base，会在原始清单中保留该矩阵和来源哈希。旧录制无此字段也能使用。
+
+XODR 产品在 scene.json 和 scene_bev.npz 中带有 map_profile 和 unavailable。wait_bev.npz 中的 signal_unavailable 为真，等待线覆盖处 unknown 和 signal_invalid 均为 1，signal_complete 为 0。没有等待线时使用整段的可用性字段。训练和统计时应屏蔽未知通道，不能将全零解释成可通行。static=False 表示缺少可选的静态占用网格，矢量道路仍可用。
+
+旧版 6D 的 Parquet 成果只在已核对的两套源码指纹之间兼容，仍需匹配模型、依赖版本、固定划分、录制内容和输出校验值。summary.json 保留原始 recipes 并单列 recipe_families。再次运行只会复用已通过检查的结果。
+
+试采 verify 默认逐帧复算。核对原始图像索引、位姿、参与者框、静态和动态栅格、车道方向、设施关系、时序确认和等待线栅格。检查 reports/verify/summary.json 中 frames、labeled_frames 和 replayed_frames 是否相同。全量 verify --full 默认进行完整性和对齐检查，可加 --deep 逐帧复算。复算不重新运行视觉模型，验证通过仍需人工抽查识别质量。
+
+若 Parquet 与 ROS 无共同车道 ID，rail_checks 对最多 512 个三维车道边界顶点统计到最近 ROS 边界线段的单向距离。报告包含中位数、P95 与 0.5 m 内比例。采样数为零表示没有可比的三维点。该统计不证明车道身份，也不会自动转移交通规则。
+
 #### 试采验收
 
 ```bash

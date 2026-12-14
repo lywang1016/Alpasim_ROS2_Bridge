@@ -258,7 +258,7 @@ function renderDetails(){
  $('cams').replaceChildren();++seq;
  if(obj)for(let cam of ["front_wide","front_tele"])$('cams').append(camera(f,record,cam,seq));
  const a=record?.candidate;
- set("status",!obj?(Object.keys(g.objects).length?"Choose a different filter or clip.":"No mapped lights or signs in this clip. Unlinked wait lines remain visible."):!record?"No projected center in either camera. The map link is retained.":
+ set("status",g.signal_unavailable&&!obj?"OpenDRIVE · signal phase unknown. Road and actor layers use the recorded ROS map frame.":!obj?(Object.keys(g.objects).length?"Choose a different filter or clip.":"No mapped lights or signs in this clip. Unlinked wait lines remain visible."):!record?"No projected center in either camera. The map link is retained.":
       (a.label==="unknown"?"No reliable view":("Candidate "+pretty(a.label)+" · "+clean(a.reason)))+
       (record.map_check?" · Map comparison "+clean(record.map_check):v.includes(",")?" · Green arrows preserved separately":""));
  const linked=links.filter(k=>g.lanes[k].wait.length);
@@ -345,7 +345,7 @@ function load(n){
    item.append(div("b","",c.lanes?c.with_wait+" / "+c.lanes:"—"),div("span","",title+" lanes with wait"));count.append(item)
  }
  const msg=data.demo?"Synthetic geometry, observations and actors for interface testing. ":clip.context?"":"Linked lanes only. Supply --raw for road and actor context. ";
- set("explain",msg+"Red, yellow and green wait lines require one wait link per lane and agreement across all linked heads. Colors represent evidence, never permission. Hollow markers have no confirmed observation.");
+ set("explain",g.signal_unavailable?"OpenDRIVE · No verified signal links. All visible wait lines have unknown signal state. Edge classes are unavailable.":msg+"Red, yellow and green wait lines require one wait link per lane and agreement across all linked heads. Colors represent evidence, never permission. Hollow markers have no confirmed observation.");
  filter(data.focus,true)
 }
 function play(){

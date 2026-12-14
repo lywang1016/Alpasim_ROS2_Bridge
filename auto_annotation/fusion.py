@@ -338,6 +338,7 @@ def process(a, b, info, meta, confirm, prefs, out, raw, final):
     np.savez_compressed(
         dst / "wait_bev.npz",
         packed=np.stack(packed),
+        **(dict(signal_unavailable=True) if g.get("signal_unavailable") else {}),
         channels=np.array(bev.CHANNELS),
         index=np.array([r["index"] for r in ui], np.int64),
         stamp_ns=np.array([int(r["stamp_ns"]) for r in ui], np.int64),

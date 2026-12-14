@@ -205,7 +205,7 @@ function chooseScene(n){
   el("roads").setAttribute("d",scene.overview.rails.map(path).join(""));
   el("edges").setAttribute("d",scene.overview.edges.map(path).join(""));
   const stats=scene.map_counts;
-  txt("lights",stats.lights);txt("linked",stats.linked_lights);txt("stops",stats.stop_signs);
+  txt("lights",scene.signal_unavailable?"—":stats.lights);txt("linked",scene.signal_unavailable?"—":stats.linked_lights);txt("stops",stats.stop_signs);
   const best=initialFocus();
   if(best)[idx,tag,cam]=best;
   else{
@@ -272,8 +272,8 @@ function redraw(){
   }
   el("object").value=tag;el("object").disabled=!Object.keys(objects).length;
   const obj=objects[tag],h=hit();
-  const empty=scene.status==="NO_MAP_OBJECTS";
-  txt("hint",empty?"No usable light or sign geometry in this map. Inspect road markings and wait lines.":
+  const empty=!Object.keys(objects).length;
+  txt("hint",scene.signal_unavailable?"OpenDRIVE · ROS map geometry only. Signal phase is unknown.":empty?"No usable light or sign geometry in this map. Inspect road markings and wait lines.":
       !v.hits.length?"No map centers project into this frame.":"");
   txt("title",obj?String(obj.category).replace(/^TRAFFIC_(SIGN|LIGHT)_/,"").replaceAll("_"," "):
       empty?"No mapped controls":"Choose a marker");

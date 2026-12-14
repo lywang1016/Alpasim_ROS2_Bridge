@@ -101,7 +101,16 @@ def graph(links):
                 if signs.RULES.get(objects[tag]["category"]) in PRIOR
             }
         )
-    return dict(objects=objects, lanes=lanes, waiting=waits)
+    result = dict(objects=objects, lanes=lanes, waiting=waits)
+    if links.get("signal_unavailable"):
+        if any(obj["kind"] == "light" for obj in objects.values()):
+            raise ValueError(
+                "Unavailable signal evidence cannot contain projected lamps"
+            )
+        result["signal_unavailable"] = True
+        for group in chain(lanes.values(), waits.values()):
+            group["signal_unavailable"] = True
+    return result
 
 
 def coverage(g):
@@ -132,7 +141,7 @@ def coverage(g):
 def phase(group, obs):
     tags = group["lights"]
     if not tags:
-        return "none"
+        return UNKNOWN if group.get("signal_unavailable") else "none"
     rows = [obs.get(k, {}) for k in tags]
     values = [r["label"] for r in rows if r.get("label", UNKNOWN) != UNKNOWN]
     if any(r.get("reason") == "camera_conflict" for r in rows) or len(set(values)) > 1:
@@ -167,7 +176,7 @@ def states(g, obs):
         name: {
             key: state(group, obs)
             for key, group in g[name].items()
-            if group["lights"] or group["signs"]
+            if group["lights"] or group["signs"] or group.get("signal_unavailable")
         }
         for name in ("lanes", "waiting")
     }
@@ -224,6 +233,8 @@ class WaitGrid:
         mask["conflict"][counts > 1] = 1
         mask["signal_complete"][:] = (counts == 1) & ~blocked
         mask["signal_invalid"][:] = mask["linked_light"] & (1 - mask["signal_complete"])
+        if self.graph.get("signal_unavailable"):
+            mask["signal_invalid"][used] = 1
         for k in CIRCLES:
             mask[k][blocked] = 0
         mask["sign_conflict"][:] |= (mask["map_stop"] | mask["seen_stop"]) & (

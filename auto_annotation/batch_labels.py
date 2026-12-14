@@ -21,6 +21,7 @@ from alpasim_dataset_tools import jepa_map_store as store
 from alpasim_dataset_tools import jepa_sync as sync
 
 from auto_annotation import (
+    batch_compat,
     bev,
     classifier,
     controls,
@@ -31,6 +32,7 @@ from auto_annotation import (
     preview,
     sign_detector,
     signals,
+    xodr,
 )
 from auto_annotation.static_map import CHANNELS, M, N, StaticMap
 
@@ -83,6 +85,7 @@ def recipe(models):
         "signals",
         "signs",
         "static_map",
+        "xodr",
     )
     sources = [here / (name + ".py") for name in deps] + [
         Path(sync.__file__),
@@ -155,6 +158,9 @@ def inspect(clip, pref, decode=False):
     geom = StaticMap(vmap)
     repair = validation.get("camera_recovery", {})
     frames = list(sync.lines(clip / "frames.jsonl"))
+    evidence = None
+    if manifest["map_status"] == xodr.STATUS:
+        evidence = xodr.inventory(store.location(clip, "raw"), manifest)
     fingerprint = inventory(clip, raw=True, decode=decode)
     metrics = dict(
         **lights.identity(ident),
@@ -184,19 +190,32 @@ def inspect(clip, pref, decode=False):
         vector=vmap,
         geom=geom,
         manifest=manifest,
+        xodr_evidence=evidence,
     )
 
 
 def scene_labels(src, work):
     """All aligned timestamps. Preserve map-frame boxes and IDs independently of the raster."""
-    if src.metrics["raw_lane_sources"] != 1:
-        raise ValueError(
-            f"V2 needs one Parquet lane source. Raw map status {src.metrics['map_status']}"
-        )
     geom = src.geom
-    review, classes = preview.raw_check(
-        src.vector, store.location(src.clip, "raw"), src.manifest
-    )
+    profile = {}
+    if src.xodr_evidence is not None:
+        classes = {}
+        profile = dict(map_profile=xodr.PROFILE, unavailable=list(xodr.UNAVAILABLE))
+        review = dict(
+            source="map/vector_map.json",
+            xodr=src.xodr_evidence["summary"],
+            edge_classification="unavailable",
+            **profile,
+        )
+    elif (
+        src.metrics["raw_lane_sources"] == 1
+        and src.metrics["map_status"] == "PARQUET_LANES"
+    ):
+        review, classes = preview.raw_check(
+            src.vector, store.location(src.clip, "raw"), src.manifest
+        )
+    else:
+        raise ValueError(f"No unambiguous supported map source for {src.clip.name}")
     n = len(src.frames)
     packed = np.zeros((n, len(MASKS) + len(preview.ACTORS), N, N // 8), np.uint8)
     direction = np.empty((n, 2, N, N), np.float32)
@@ -256,6 +275,7 @@ def scene_labels(src, work):
         work / "scene_bev.npz",
         **src.key,
         packed=packed,
+        **profile,
         bitorder="little",
         resolution_m=M,
         channels=np.array([*MASKS, *preview.ACTORS]),
@@ -273,6 +293,7 @@ def scene_labels(src, work):
             frames=n,
             box_fields=grid.BOX_FIELDS,
             vector_audit=review,
+            **profile,
             rejected=geom.rejected,
             source="Simulated map and actor states",
             frame="Boxes in map coordinates. Grids centered on each base_link, x up, y left.",
@@ -281,6 +302,7 @@ def scene_labels(src, work):
     )
     return dict(
         lanes=len(geom.lanes),
+        **profile,
         rejected_geometry=len(geom.rejected),
         empty_road_frames=empty,
         unseeded_frames=unseeded,
@@ -368,6 +390,40 @@ def control_labels(src, work, models, pages):
     )
 
 
+def check_xodr_grid(data, scene):
+    packed = data["packed"]
+    mask = dict(zip(data["channels"].tolist(), packed.transpose(1, 0, 2, 3)))
+    if scene:
+        if (
+            data["map_profile"].item() != xodr.PROFILE
+            or data["unavailable"].tolist() != list(xodr.UNAVAILABLE)
+            or mask["barrier"].any()
+            or mask["tall_curb"].any()
+        ):
+            raise ValueError("Invalid XODR edge availability")
+        return
+    waits = mask["marked_wait"] | mask["implicit_wait"] | mask["unspecified_wait"]
+    if (
+        data["signal_unavailable"].item() is not True
+        or any(
+            mask[k].any()
+            for k in (
+                "red",
+                "green",
+                "yellow",
+                "linked_light",
+                "signal_complete",
+                "partial",
+                "compound",
+                "conflict",
+            )
+        )
+        or not np.array_equal(waits, mask["unknown"])
+        or not np.array_equal(waits, mask["signal_invalid"])
+    ):
+        raise ValueError("Invalid XODR wait or signal masks")
+
+
 def check_alignment(src, work):
     cid = src.clip.name
     stamps = np.array([f["stamp_ns"] for f in src.frames], np.int64)
@@ -379,6 +435,16 @@ def check_alignment(src, work):
         work / "controls" / cid / "signs.jsonl",
         work / "fusion" / cid / "control_frames.jsonl",
     ]
+    if src.xodr_evidence is not None:
+        links = ci.read_json(work / "signals" / cid / "map_links.json")
+        graph = ci.read_json(work / "fusion" / cid / "control_graph.json")
+        if (
+            links["audit"]["xodr"] != src.xodr_evidence
+            or not links.get("signal_unavailable")
+            or not graph.get("signal_unavailable")
+            or any(o["kind"] == "light" for o in graph["objects"].values())
+        ):
+            raise ValueError("Control graph differs from OpenDRIVE evidence policy")
     for p in series:
         for i, (row, t) in enumerate(zip(sync.lines(p), stamps, strict=True)):
             if (
@@ -409,6 +475,8 @@ def check_alignment(src, work):
                 )
             ):
                 raise ValueError(f"Invalid grid alignment in {path.name}")
+            if src.xodr_evidence is not None:
+                check_xodr_grid(data, path.name == "scene_bev.npz")
             if path.name == "scene_bev.npz" and data["lane_direction"].shape != (
                 n,
                 2,
@@ -418,17 +486,44 @@ def check_alignment(src, work):
                 raise ValueError("Invalid direction grid")
 
 
+def recipe_family(version):
+    """Normalize only the two reviewed sets of source file hashes."""
+    body = {k: v for k, v in version.items() if k != "sha256"}
+    if version.get("sha256") != hashes(body):
+        raise ValueError("Annotation recipe checksum mismatch")
+    group = {k: v for k, v in body["modules"].items() if k in batch_compat.FILES}
+    if hashes(group) in batch_compat.REVIEWED:
+        body["modules"] = {k: v for k, v in body["modules"].items() if k not in group}
+        body["reviewed_6d"] = batch_compat.REVIEWED[0]
+        return hashes(body)
+    return version["sha256"]
+
+
 def validate(src, folder, version=None, pages=False):
     if folder.is_symlink() or not folder.is_dir():
         raise ValueError(f"Missing or unsafe product at {folder}")
     record = ci.read_json(folder / "complete.json")
+    saved = record["recipe"]
+    family = recipe_family(saved)
+    same = version is None or saved == version
+    if (
+        not same
+        and src.metrics["map_status"] == "PARQUET_LANES"
+        and src.metrics["raw_lane_sources"] == 1
+    ):
+        same = family == recipe_family(version)
+    if src.xodr_evidence is not None and (
+        "xodr.py" not in saved["modules"]
+        or record["metrics"].get("map_profile") != xodr.PROFILE
+    ):
+        raise ValueError("Missing XODR provenance")
     if (
         record.get("checksum")
         != hashes({k: v for k, v in record.items() if k != "checksum"})
         or record["format"] != FORMAT
         or record["raw_sha256"] != src.metrics["raw_sha256"]
         or record["identity"] != src.key
-        or (version and record["recipe"] != version)
+        or not same
         or (pages and not record["pages"])
         or (record["pages"] and not all((folder / view).is_file() for view in VIEWS))
         or record["products"] != inventory(folder)

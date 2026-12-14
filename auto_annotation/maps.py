@@ -130,6 +130,7 @@ def _read(archive, directory, identity, origin):
     files = {}
     roots = defaultdict(dict)
     xodr = None
+    anchor = None
     checked = set()
     total = 0
     with zipfile.ZipFile(archive) as z:
@@ -157,7 +158,10 @@ def _read(archive, directory, identity, origin):
             blob = z.read(info)
             item = dict(bytes=len(blob), sha256=hashlib.sha256(blob).hexdigest())
             if name == "map.xodr":
+                from auto_annotation.xodr import rig_anchor
+
                 xodr = fields.xodr(blob)
+                anchor = rig_anchor(z)
             else:
                 root, base = name.split("/")
                 records, verified = table(blob, identity)
@@ -216,6 +220,11 @@ def _read(archive, directory, identity, origin):
         bytes=total,
         groups=groups,
         xodr=xodr,
+        **(
+            dict(xodr_anchor=anchor)
+            if anchor is not None and kind == "XODR_ONLY"
+            else {}
+        ),
         light_phase="NOT_EXTRACTED",
         scope="Original map and alignment data. No projected visual states or drivable-area target. "
         "Do not expose full-clip ego poses to the model.",

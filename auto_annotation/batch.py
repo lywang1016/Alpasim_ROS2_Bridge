@@ -17,6 +17,7 @@ from pathlib import Path
 
 from alpasim_dataset_tools import capture_identity as ci
 
+from auto_annotation import batch_audit
 from auto_annotation import batch_labels as labels
 from auto_annotation import batch_plan, batch_report, maps
 
@@ -48,6 +49,16 @@ def parse(argv=None):
     p.add_argument(
         "--full", action="store_true", help="Verify the full list instead of the pilot"
     )
+    p.add_argument(
+        "--no-capture",
+        action="store_true",
+        help="Use only recordings in the existing pilot plan. Missing scenes stay missing.",
+    )
+    p.add_argument(
+        "--deep",
+        action="store_true",
+        help="Replay BEV and traffic evidence during full verification. Automatic for pilot verification.",
+    )
     p.add_argument("--pace", type=float, default=1.0)
     p.add_argument(
         "--threads", type=int, default=2, help="CPU threads for each ONNX model"
@@ -63,6 +74,10 @@ def parse(argv=None):
         not 20 <= args.count <= 30 or args.mode not in ("plan", "pilot")
     ):
         p.error("--count requires plan or pilot and a value from 20 to 30")
+    if args.deep and args.mode != "verify":
+        p.error("--deep only applies to verify")
+    if args.no_capture and args.mode != "pilot":
+        p.error("--no-capture applies only to pilot")
     if args.full and args.mode != "verify":
         p.error("--full applies only to verify")
     if args.rebuild_invalid and args.mode not in ("pilot", "annotate"):
@@ -110,7 +125,9 @@ def check_path(args):
             raise ValueError(f"Unexpected symlink at {root / part}")
     if (root / "raw" / "capture_control" / "batch.lock").is_symlink():
         raise ValueError("Unexpected capture lock symlink")
-    if args.mode in ("annotate", "verify") and not (root / "raw").is_dir():
+    if (args.mode in ("annotate", "verify") or args.no_capture) and not (
+        root / "raw"
+    ).is_dir():
         raise ValueError(f"No raw recordings under {root}")
     root.mkdir(parents=True, exist_ok=True)
 
@@ -129,7 +146,7 @@ def choose(args):
                 f"Existing plan differs. Resume without --count or choose a separate root. {path}"
             )
     else:
-        if args.mode == "verify":
+        if args.mode == "verify" or args.no_capture:
             raise ValueError(f"No existing selection to verify at {path}")
         data = batch_plan.cohort((args.count or 25) if pilot else None)
         ci.atomic_json(path, data)
@@ -202,6 +219,13 @@ def process(args, row, pref, models, version, pages):
     row["status"] = "label_error"
     if args.mode == "verify":
         record = labels.validate(src, dest, pages=pages)
+        if not args.full or args.deep:
+            row.update(batch_audit.replay(src, dest))
+            if (
+                src.metrics["map_status"] == "PARQUET_LANES"
+                and record["metrics"]["shared_lanes"] == 0
+            ):
+                row["rail_distances"] = batch_audit.unmatched_rails(src)
         status = "verified"
     else:
         try:
@@ -220,6 +244,7 @@ def process(args, row, pref, models, version, pages):
         + (dest / "complete.json").stat().st_size,
         label_seconds=record["seconds"],
         recipe_sha256=record["recipe"]["sha256"],
+        recipe_family=labels.recipe_family(record["recipe"]),
         pages=record["pages"],
     )
 
@@ -258,6 +283,7 @@ def execute(args, path, scenes):
         split_sha256=maps.SPLIT_SHA,
         target=len(rows),
         dataset_scenes=len(maps.selection()),
+        replay=mode == "verify" and (not args.full or args.deep),
         capture_seconds=0,
         new_captures=0,
         capture_returncode=None,
@@ -286,7 +312,11 @@ def execute(args, path, scenes):
             info["recipe_sha256"] = version["sha256"]
         before = recordings(raw)
         wanted = {r["scene_id"] for r in rows}
-        if mode in ("pilot", "collect") and wanted.difference(before):
+        if (
+            mode in ("pilot", "collect")
+            and not args.no_capture
+            and wanted.difference(before)
+        ):
             if shutil.disk_usage(root).free < args.min_free_gib * 2**30:
                 raise RuntimeError(f"Not enough free space before capture on {root}")
             progress("recording")

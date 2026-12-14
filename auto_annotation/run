@@ -15,10 +15,10 @@ bash auto_annotation/run signals RAW OUTPUT [START END] [--portable]
 bash auto_annotation/run lights STEP6A_REPORT OUTPUT [--clip test_clip_002] [--latest]
 bash auto_annotation/run controls STEP6A_REPORT OUTPUT [--latest] [--clip test_clip_002] [--focus L31]
 bash auto_annotation/run fusion STEP6A STEP6B OUTPUT [--raw RAW] [--latest] [--clip ID] [--focus L31] [--at 13]
-bash auto_annotation/run batch pilot ROOT [--count 25] [--require-mount PATH]
+bash auto_annotation/run batch pilot ROOT [--count 25] [--no-capture] [--require-mount PATH]
 bash auto_annotation/run batch collect ROOT
 bash auto_annotation/run batch annotate ROOT
-bash auto_annotation/run batch verify ROOT [--full]
+bash auto_annotation/run batch verify ROOT [--full] [--deep]
 bash auto_annotation/run batch plan ROOT [--count 25]
 bash auto_annotation/run test
 Collect using bash ros2_ws/scripts/jepa collect RAW START END --bev-v2

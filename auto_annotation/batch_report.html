@@ -67,7 +67,7 @@ summary{cursor:pointer;font-weight:550}
 <input id="search" type="search" placeholder="Search clip, scene ID or note" aria-label="Search">
 <select id="filter" aria-label="Filter scenes">
 <option value="all">All scenes</option><option value="failed">Incomplete</option>
-<option value="review">Review flags</option><option value="lights">Confirmed lights</option>
+<option value="xodr">XODR only</option><option value="review">Review flags</option><option value="lights">Confirmed lights</option>
 <option value="signs">Confirmed signs</option></select>
 </div></div>
 <div class="table" tabindex="0" aria-label="Scene statistics">
@@ -103,6 +103,8 @@ stat("Confirmed lights",ratio(s.confirmed_heads,s.projected_heads),"Head-frames 
 stat("Confirmed signs",ratio(s.confirmed_signs,s.projected_signs),"Matched sign-frames");
 $("explain").textContent=s.mode==="collect"?"Capture checks only. Annotation is a separate phase.": "Checks cover data integrity. Review model predictions and map links before expanding the batch.";
 $("info").textContent=[
+s.replay?"Replayed frames  "+ratio(s.replayed_frames,s.frames)+"    ·    Actor boxes  "+fmt(s.actor_boxes_checked)+"    ·    Control observations  "+fmt(s.control_observations_checked):"Grid replay deferred",
+"Map sources  "+dist(s.map_status)+"    ·    Labeled frames by map  "+(dist(s.labeled_frames_by_map)||"—"),
 "Minimum alignment  "+(s.min_coverage==null?"—":(100*s.min_coverage).toFixed(1)+"%")+"    ·    Shortest of the longest runs (frames)  "+fmt(s.shortest_longest_run),
 "Light-linked lanes with a wait line  "+ratio(s.with_wait,s.light_lanes)+"    ·    Ambiguous waits  "+fmt(s.ambiguous_waits),
 "Unmatched sign detections  "+ratio(s.unmatched_detections,s.sign_detections)+"    ·    Sign / map conflicts  "+fmt(s.sign_conflicts),
@@ -118,14 +120,14 @@ function draw(){
  for(const r of clips){
   const ok=["captured","annotated","verified","reused"].includes(r.status);
   const msg=r.error||r.last_capture||r.review.join(" · ");
-  if(![r.scene_id,r.clip_id,r.bev_split,r.hf_revision,r.status,msg].join(" ").toLowerCase().includes(query))continue;
-  if(!({all:true,failed:!ok,review:r.review.length,lights:r.confirmed_heads,signs:r.confirmed_signs})[filter])continue;
+  if(![r.scene_id,r.clip_id,r.bev_split,r.hf_revision,r.map_status,r.status,msg].join(" ").toLowerCase().includes(query))continue;
+  if(!({all:true,failed:!ok,xodr:r.map_status==="XODR_ONLY",review:r.review.length,lights:r.confirmed_heads,signs:r.confirmed_signs})[filter])continue;
   const tr=el($("rows"),"tr"),cell=(v,c)=>el(tr,"td",v,c);
   const name=cell(r.clip_id||"Unrecorded");el(name,"small",r.scene_id);
-  el(cell(r.bev_split),"small",r.hf_revision);
+  el(cell(r.bev_split),"small",[r.hf_revision,r.map_status].filter(Boolean).join(" · "));
   const a=cell(ratio(r.frames,r.expected));
   if(r.coverage!=null){const p=el(a,"progress");p.value=r.coverage;p.max=1;p.title=(100*r.coverage).toFixed(1)+"%"}
-  cell(fmt(r.longest));cell(ratio(r.confirmed_heads,r.projected_heads));cell(ratio(r.confirmed_signs,r.projected_signs));
+  cell(fmt(r.longest));cell(r.map_status==="XODR_ONLY"?"Unknown":ratio(r.confirmed_heads,r.projected_heads));cell(ratio(r.confirmed_signs,r.projected_signs));
   const links=cell();
   if(r.pages&&/^test_clip_\d+$/.test(r.clip_id)){
    for(const [label,url] of [["BEV","fusion/index.html"],["Lights","controls/index.html"],["Signs","controls/signs.html"],["Map","signals/index.html"]]){
@@ -133,7 +135,9 @@ function draw(){
    }
   }else links.textContent="—";
   const status=cell(r.status,ok?"ok":"issue");
-  if(msg)el(status,"small",msg,ok?"warn":"issue")
+  if(msg)el(status,"small",msg,ok?"warn":"issue");
+  const d=r.rail_distances;
+  if(d)el(status,"small",d.samples?"Rail distance P50 / P95 · "+d.p50_m+" / "+d.p95_m+" m · "+(100*d.within_50cm).toFixed(1)+"% within 0.5 m":"No comparable 3D rail points","warn");
  }
  const n=$("rows").children.length;
  $("count").textContent=fmt(n)+" of "+fmt(clips.length);

@@ -40,6 +40,7 @@ from alpasim_utils.types import ImageWithMetadata
 logger = logging.getLogger(__name__)
 
 WILDCARD_SCENE_ID = "*"
+MAX_GRPC_MESSAGE_BYTES = 64 * 1024 * 1024
 SENSORSIM_UNAVAILABLE_RETRY_DELAYS_S = (0.5, 2.0)
 
 
@@ -68,6 +69,14 @@ class SensorsimService(ServiceBase[SensorsimServiceStub]):
     @property
     def stub_class(self) -> Type[SensorsimServiceStub]:
         return SensorsimServiceStub
+
+    @property
+    def channel_options(self) -> list[tuple[str, int]]:
+        """Allow batched multi-camera images larger than gRPC's default."""
+        return [
+            ("grpc.max_receive_message_length", MAX_GRPC_MESSAGE_BYTES),
+            ("grpc.max_send_message_length", MAX_GRPC_MESSAGE_BYTES),
+        ]
 
     def make_initial_render_event(self, **kwargs: Any) -> Any:
         """Create the initial sensorsim render event for a rollout."""

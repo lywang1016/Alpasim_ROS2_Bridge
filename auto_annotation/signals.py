@@ -22,6 +22,7 @@ from alpasim_dataset_tools import jepa_sync as sync
 from auto_annotation import map_fields as fields
 from auto_annotation import maps
 from auto_annotation import projection as proj
+from auto_annotation import xodr
 from auto_annotation.static_map import StaticMap
 
 VIEWS = ("front_wide", "front_tele")
@@ -94,17 +95,6 @@ def read_map(clip, ident, pref):
         )
     manifest = maps.validate_existing(directory, ident, pref)
     roots = [k for k, g in manifest["groups"].items() if g["summary"]["lanes"]]
-    if len(roots) != 1:
-        raise ValueError("Expected one verified Parquet lane source, got " + str(roots))
-    root = roots[0]
-    rows = {}
-    for k in ("lane", "wait_line", "traffic_light", "traffic_sign", "association"):
-        name = f"{root}/{k}.parquet"
-        if name in manifest["files"]:
-            rows[k], _ = maps.table((directory / name).read_bytes(), ident)
-    data, audit = unpack(rows)
-    if audit["summary"] != manifest["groups"][root]["summary"]:
-        raise ValueError("The map association audit no longer matches the recording")
     p = clip / "map/vector_map.json"
     if p.is_symlink():
         raise ValueError("Expected local vector map")
@@ -114,6 +104,42 @@ def read_map(clip, ident, pref):
     geom = StaticMap(vm)
     if not geom.lanes:
         raise ValueError("No valid vector lanes")
+    if not roots and manifest["map_status"] == xodr.STATUS:
+        evidence = xodr.inventory(directory, manifest)
+        data, audit = xodr.vector_controls(vm, geom, evidence)
+    else:
+        if len(roots) != 1:
+            raise ValueError(
+                "Expected one verified Parquet lane source, got " + str(roots)
+            )
+        root = roots[0]
+        rows = {}
+        for k in ("lane", "wait_line", "traffic_light", "traffic_sign", "association"):
+            name = f"{root}/{k}.parquet"
+            if name in manifest["files"]:
+                rows[k], _ = maps.table((directory / name).read_bytes(), ident)
+        data, audit = unpack(rows)
+        if audit["summary"] != manifest["groups"][root]["summary"]:
+            raise ValueError(
+                "The map association audit no longer matches the recording"
+            )
+        ros_ids = set(geom.lanes)
+        audit.update(
+            source=root,
+            vector_lane_ids=len(ros_ids),
+            shared_lane_ids=len(
+                ros_ids
+                & {
+                    fields.ident((r.get("key") or {}).get("map_id"))
+                    for r in rows["lane"]
+                }
+            ),
+            light_table=manifest["groups"][root]["light_table"],
+            missing_tables=sorted(
+                {"traffic_light", "traffic_sign", "association", "wait_line"}
+                - set(rows)
+            ),
+        )
     # Only use raw rails for highlighted links. The overview uses the original ROS
     # geometry and is intentionally a plan view, not the height-filtered label.
     data["overview"] = dict(
@@ -123,19 +149,6 @@ def read_map(clip, ident, pref):
             for line in (left, right)
         ],
         edges=[line[:, :2].round(3).tolist() for _, line in geom.lines["road_edges"]],
-    )
-    ros_ids = set(geom.lanes)
-    audit.update(
-        source=root,
-        vector_lane_ids=len(ros_ids),
-        shared_lane_ids=len(
-            ros_ids
-            & {fields.ident((r.get("key") or {}).get("map_id")) for r in rows["lane"]}
-        ),
-        light_table=manifest["groups"][root]["light_table"],
-        missing_tables=sorted(
-            {"traffic_light", "traffic_sign", "association", "wait_line"} - set(rows)
-        ),
     )
     return data, audit, geom
 
@@ -361,6 +374,8 @@ def run_clip(clip, pref, dest, args):
         if any(tags.values())
         else ("NO_IN_FRAME_CENTERS" if info["objects"] else "NO_MAP_OBJECTS")
     )
+    if info.get("signal_unavailable"):
+        status = "XODR_SIGNAL_UNAVAILABLE"
     result = dict(
         **base,
         status=status,
