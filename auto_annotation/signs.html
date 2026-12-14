@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Traffic sign review · BEV V2</title>
+<style>
+:root{color-scheme:dark;--bg:#0b101b;--card:#121c2a;--line:#2a3a4e;--dim:#9cb1c7;--bright:#eef5fe;--mint:#86e9c7}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--bright);font:15px/1.5 system-ui,sans-serif;margin:0}
+main{max-width:1440px;margin:auto;padding:28px clamp(12px,3vw,42px)}
+h1,h2,p{margin:0}h1{font-size:clamp(24px,3vw,36px);letter-spacing:-.04em}h2{font-size:17px}
+.row,header,.nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.nav{justify-content:space-between}header{margin-bottom:20px}
+small,.dim,footer{font-size:13px;color:var(--dim)}.mono,.kicker{font:13px/1.6 ui-monospace,monospace;overflow-wrap:anywhere}
+.kicker{color:var(--mint);font-weight:700;letter-spacing:.14em;font-size:12px}
+button,select,input,a{font-family:inherit;font-size:14px;line-height:1.5;color:inherit;border:1px solid #36485d;border-radius:8px;background:#1b293b;padding:9px 12px;max-width:100%}
+button,select,a{cursor:pointer}a{color:var(--mint);text-decoration:none}button:hover,select:hover,a:hover{border-color:var(--mint)}
+button:disabled,input:disabled{opacity:.5;cursor:default}
+section,aside,article{border-radius:14px;border:1px solid var(--line);overflow:hidden;background:var(--card);min-width:0}
+.pad{padding:16px 19px}.gap{margin-top:14px}.layout{display:grid;grid-template-columns:minmax(270px,26%) minmax(0,1fr);gap:16px}
+#content{min-width:0}.pair{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr))}
+#matches{overflow:auto;max-height:608px;scrollbar-width:thin}
+#matches button{display:block;background:none;border:0;border-radius:0;border-top:1px solid var(--line);text-align:left;width:100%;padding:13px 17px}
+#matches button:hover{background:#1b2839}#matches button.active{background:#1c3540;box-shadow:inset 3px 0 var(--mint)}
+#matches small{display:block;margin-top:4px}
+.key{font:600 12px ui-monospace,monospace;color:var(--mint);margin-right:10px}
+.frame{height:clamp(195px,28vh,335px);display:flex;background:#090f18;align-items:center;justify-content:center}
+.frame img{width:100%;height:90%;object-fit:contain}
+.measure{flex:1;min-width:130px;display:grid;gap:4px;overflow-wrap:anywhere}.measure b{font-size:16px}
+.indicator{border-radius:6px;padding:5px 9px;background:#213147;font:600 13px/1.5 ui-monospace,monospace}
+[data-state=agree],[data-state=family_only]{color:var(--mint)}
+[data-state=conflict],[data-state=camera_conflict]{color:#ffa385}
+#search,#filter{width:100%}#range{flex:1;min-width:70px;padding:0;accent-color:var(--mint)}
+#history{display:flex;gap:1px;align-items:center;height:22px;margin-top:12px}
+#history span{flex:1;height:14px;cursor:pointer;background:#556b83;border-radius:2px}
+#history .on{height:22px;outline:2px solid var(--bright);z-index:1}
+#history span[data-state=conflict],#history span[data-state=camera_conflict]{background:#fd987a}
+#history span[data-state=agree],#history span[data-state=family_only]{background:var(--mint)}
+#history span[data-state=not_comparable]{background:#b6a5f9}
+.full{grid-column:1/-1}
+[hidden]{display:none!important}footer{max-width:1150px}
+@media(max-width:930px){.layout{grid-template-columns:100%}#matches{max-height:175px}.pad{padding:12px}}
+@media(max-width:570px){.pair{grid-template-columns:100%}.frame{height:200px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div><div class="kicker">JEPA &nbsp; / &nbsp; BEV V2 &nbsp; / &nbsp; 06B</div><h1>Traffic sign review</h1></div>
+ <div><div class="row"><a id="back" href="index.html">← Traffic lights</a><select id="clip" aria-label="Clip"></select><span class="indicator" id="split"></span></div><p id="scene" class="mono dim"></p></div>
+</header>
+<div class="layout">
+<aside>
+ <div class="pad"><h2>Sign inventory</h2><p class="dim" id="totals"></p>
+ <select class="gap" id="filter" aria-label="Filter signs">
+ <option value="projected">Projected signs</option><option value="confirmed">Confirmed observations</option>
+ <option value="conflict">Conflicts</option><option value="all">All map signs</option><option value="unmatched">Unmatched detections</option>
+ </select>
+ <input id="search" class="gap" type="search" placeholder="Search ID or sign type" aria-label="Search">
+ </div>
+ <div id="matches"></div>
+</aside>
+<div id="content">
+ <section class="pad">
+  <div class="nav"><h2 id="name"></h2><span class="mono dim" id="map"></span></div><p class="dim" id="lanes"></p>
+ </section>
+ <section class="gap pad dim" id="empty" hidden></section>
+ <div id="detail">
+  <section class="pad row gap">
+   <div class="measure"><small>Map category</small><b id="category"></b></div>
+   <div class="measure"><small>Current visual estimate</small><b id="candidate"></b></div>
+   <div class="measure"><small>After confirmation</small><b id="confirmed"></b></div>
+   <div class="measure"><small>Comparison</small><b id="check"></b></div>
+  </section>
+  <div class="pair gap" id="views"></div>
+  <section class="gap pad" id="series">
+   <div class="nav"><h2>Visual observations</h2><span class="mono" id="stamp"></span></div>
+   <div id="history"></div><p id="legend" class="dim">Mint = agreement or same sign family · Coral = conflict · Lilac = no category comparison · Slate = unconfirmed</p>
+   <div class="row gap"><button id="prev" aria-label="Previous">‹</button><button id="play">Play</button><button id="next" aria-label="Next">›</button>
+   <input type="range" id="range" min="0" max="1" aria-label="Observation"><span class="mono" id="step"></span><button id="conflict">Next conflict</button></div>
+   <p class="dim gap" id="why"></p>
+  </section>
+ </div>
+ <footer class="gap" id="notes"></footer>
+</div>
+</div>
+</main>
+<template id="camera">
+ <article>
+  <div class="pad nav"><h2></h2><span class="indicator"></span></div>
+  <div class="frame"><img alt="Traffic sign crop"><small></small></div>
+  <div class="pad"><div class="nav"><b></b><span class="mono dim"></span></div><p class="dim"></p></div>
+ </article>
+</template>
+<script type="application/json" id="source">@@DATA@@</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), put=(id,str)=>$(id).textContent=str;
+const data=JSON.parse($("source").textContent);
+const cams={front_wide:"Front wide",front_tele:"Front tele"};
+const label=k=>k?.replace(/^TRAFFIC_SIGN_/,"").replace(/^(REGULATORY|WARNING)_\w\d+_/,"").replaceAll("_"," ").toUpperCase()||"—";
+const pct=n=>n==null?"—":(100*n).toFixed(1)+"%";
+const settings=data.settings;
+let scene,items=[],idx=0,playing=null,selected,markers,table;
+function pause(){clearInterval(playing);playing=null;put("play","Play")}
+function conflict(it){return it.map_check==="conflict"||it.candidate?.reason==="camera_conflict"}
+function state(it){return it.candidate?.reason==="camera_conflict"?"camera_conflict":it.map_check}
+function renderCamera(cam,v,unmatched){
+ const card=$("camera").content.firstElementChild.cloneNode(true);
+ card.querySelector("h2").textContent=cams[cam];
+ const preview=card.querySelector("img");
+ preview.hidden=!v?.crop;
+ if(v?.crop)preview.src="data:image/jpeg;base64,"+v.crop;
+ card.querySelector(".frame small").textContent=v?.crop?"":v?"No usable image crop":"Outside this view";
+ card.querySelector(".indicator").textContent=label(unmatched?v?.label:v?.detected_label||"unknown");
+ card.querySelector("b").textContent=v?.score!=null?"Score "+pct(v.score):"No matched detection";
+ card.querySelector(".mono").textContent=v?.iou?"IoU "+pct(v.iou):"";
+ card.querySelector("p").textContent=unmatched?"Detection crop · no map assignment":v?
+ (v.reason.replaceAll("_"," ")+" · "+v.short_side_px.toFixed(1)+" px · "+v.distance_m.toFixed(1)+" m"):"No projected center";
+ card.classList.toggle("full",unmatched);$("views").append(card);
+}
+function show(i){
+ idx=(i+items.length)%items.length;
+ const it=items[idx],unmatched=!!it.cam;
+ put("candidate",label(unmatched?it.label:it.candidate.label));
+ put("confirmed",unmatched?"—":label(it.confirmed.label));
+ put("check",unmatched?"UNLINKED":label(state(it)));
+ $("check").dataset.state=state(it)||"";
+ put("stamp","+"+it.time_s.toFixed(1)+" s · "+it.stamp_ns+" ns");
+ put("step",(idx+1)+" / "+items.length);$("range").value=idx;
+ $("views").replaceChildren();
+ for(const cam of Object.keys(cams))if(!unmatched||cam===it.cam)renderCamera(cam,unmatched?it:it.views[cam],unmatched);
+ markers.forEach((m,j)=>m.classList.toggle("on",j===idx));
+ put("why",unmatched?"No unique map match. This observation is kept for review only.":it.confirmed.reason.replaceAll("_"," ")+" · "+it.confirmed.streak+" consecutive frames · "+it.candidate.reason.replaceAll("_"," "));
+}
+function pick(row,btn){
+ pause();selected=row.id;
+ document.querySelectorAll("#matches button").forEach(b=>b.classList.toggle("active",b===btn));
+ items=row.items;
+ put("name",row.raw?"Unmatched detection":row.id+"   /   "+label(row.obj.category));
+ put("map",row.raw?cams[items[0].cam]:"Map ID "+row.obj.map_id);
+ put("lanes",row.raw?"No lane assigned":row.obj.lanes.length?"Linked lane IDs · "+row.obj.lanes.join(", "):"No linked lane");
+ put("category",row.raw?"—":label(row.obj.category));
+ $("empty").hidden=!!items.length;$("detail").hidden=!items.length;
+ if(!items.length){put("empty","This sign has no projected center in the two front views.");return}
+ $("range").max=items.length-1;
+ for(const id of ["range","play","prev","next"])$(id).disabled=items.length<2;
+ $("conflict").disabled=!items.some(conflict);
+ $("history").replaceChildren();markers=[];
+ let best=0,score=-1;
+ items.forEach((it,i)=>{
+  const node=document.createElement("span");node.dataset.state=state(it)||"";
+  node.title=it.time_s.toFixed(1)+" s · "+label(state(it));node.onclick=()=>{pause();show(i)};
+  $("history").append(node);markers.push(node);
+  const v=Number(conflict(it))*3+Number(it.confirmed?.reason==="confirmed")+(it.candidate?.score||0);
+  if(v>score){best=i;score=v}
+ });
+ show(best);
+}
+function list(){
+ pause();$("matches").replaceChildren();
+ const f=$("filter").value, query=$("search").value.trim().toLowerCase();
+ const rows=(f==="unmatched"?scene.unmatched.map((d,i)=>({id:"D"+(i+1),raw:true,items:[d],name:label(d.label),hint:cams[d.cam]+" · +"+d.time_s.toFixed(1)+" s · "+pct(d.score)})):table)
+ .filter(r=>(f==="all"||f==="unmatched"||f==="projected"&&r.items.length||f==="confirmed"&&r.count||f==="conflict"&&r.bad)
+ &&[r.id,r.name,r.obj?.map_id,r.obj?.category,r.hint].join(" ").toLowerCase().includes(query));
+ if(!rows.length){
+  put("name","No matching observations");put("map","");put("lanes","");$("empty").hidden=false;$("detail").hidden=true;
+  put("empty","Check All map signs and Unmatched detections, or change the search.");return;
+ }
+ const k=rows.findIndex(r=>r.id===selected);
+ let chosen;
+ rows.forEach((row,i)=>{
+  const b=document.createElement("button"),code=document.createElement("span"),hint=document.createElement("small");
+  code.className="key";code.textContent=row.id;hint.textContent=row.hint;
+  b.append(code,document.createTextNode(row.name),hint);
+  b.onclick=()=>pick(row,b);$("matches").append(b);
+  if(i===Math.max(k,0))chosen=b;
+ });
+ pick(rows[Math.max(k,0)],chosen);
+ $("matches").scrollTop=chosen.offsetTop-$("matches").getBoundingClientRect().top-window.scrollY;
+}
+function openScene(i){
+ scene=data.clips[i];$("clip").value=i;put("split",scene.bev_split);put("scene",scene.scene_id);
+ $("back").href="index.html#"+scene.clip_id;
+ put("totals",scene.stats.mapped+" mapped · "+scene.stats.projected+" projected · "+scene.stats.unmatched+" unmatched detections");
+ $("search").value="";selected=data.focus;
+ table=Object.entries(scene.signs).map(([id,obj])=>{
+  const rows=scene.by_tag[id]||[],confirmed=rows.filter(it=>it.confirmed.label!=="unknown");
+  const bad=rows.filter(conflict).length;
+  return {id,obj,name:label(obj.category),items:rows,count:confirmed.length,bad,
+          hint:confirmed.length+" / "+rows.length+" confirmed"+(bad?" · "+bad+" conflicts":"")};
+ }).sort((a,b)=>b.count-a.count||b.items.length-a.items.length||a.id.localeCompare(b.id));
+ $("filter").value=scene.stats.projected?"projected":scene.unmatched.length?"unmatched":"all";
+ if(scene.signs[selected]&&!scene.by_tag[selected])$("filter").value="all";
+ list();
+}
+$("search").oninput=list;$("filter").onchange=list;$("clip").onchange=e=>openScene(+e.target.value);
+$("prev").onclick=()=>{pause();show(idx-1)};$("next").onclick=()=>{pause();show(idx+1)};
+$("play").onclick=()=>{if(playing!==null)pause();else{put("play","Pause");playing=setInterval(()=>show(idx+1),250)}};
+$("range").oninput=e=>{pause();show(+e.target.value)};
+$("conflict").onclick=()=>{pause();for(let k=1;k<=items.length;k++){if(conflict(items[(idx+k)%items.length])){show(idx+k);break}}};
+document.addEventListener("keydown",e=>{
+ if($("detail").hidden||e.altKey||e.ctrlKey||e.metaKey||["INPUT","SELECT"].includes(e.target.tagName))return;
+ if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();pause();show(idx+(e.key==="ArrowLeft"?-1:1))}
+});
+put("notes","YOLO11s · US road signs · Minimum score "+pct(settings.score)+" · "+settings.confirm+" consecutive frames. Map links are geometric. Speed limits are compared by category only. No right of way is inferred.");
+data.clips.forEach((s,i)=>$("clip").add(new Option(s.clip_id,i)));
+let n=data.clips.findIndex(s=>s.clip_id===location.hash.slice(1));
+if(n<0)n=data.clips.findIndex(s=>s.signs[data.focus]);
+if(n<0)n=data.clips.findIndex(s=>s.stats.projected||s.stats.unmatched);
+openScene(Math.max(0,n));
+</script>
+</body>
+</html>

@@ -6,9 +6,8 @@ import math
 from pathlib import Path
 
 import numpy as np
-
-from .capture_identity import read_json
-from .jepa_sync import TICK, segments
+from alpasim_dataset_tools.capture_identity import read_json
+from alpasim_dataset_tools.jepa_sync import TICK, segments
 
 BITS = {
     "nonstatic_actor": 1,

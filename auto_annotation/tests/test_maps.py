@@ -11,11 +11,12 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import jepa_maps as maps
 import pyarrow as pa
 import pyarrow.parquet as pq
 from alpasim_dataset_tools import capture_identity as ci
 from alpasim_dataset_tools import jepa_map_store as store
+
+from auto_annotation import maps
 
 
 class MapTest(unittest.TestCase):
@@ -88,9 +89,11 @@ class MapTest(unittest.TestCase):
                 (
                     "traffic_light",
                     "13" if light else None,
-                    dict(center=dict(x=1.0, y=2.0, z=3.0))
-                    if light
-                    else dict(center=None),
+                    (
+                        dict(center=dict(x=1.0, y=2.0, z=3.0))
+                        if light
+                        else dict(center=None)
+                    ),
                 ),
                 (
                     "lane",

@@ -13,14 +13,14 @@ import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
-import edge_host as h
-import jepa_map_fields as fields
-import jepa_map_source as src
 from alpasim_dataset_tools import capture_identity as ci
 from alpasim_dataset_tools import jepa_map_store as store
 from alpasim_dataset_tools.jepa_sync import CAMERAS, PROFILE
 
-SPLIT_FILE = h.WS / "config/jepa_scene_split_v2.csv"
+from auto_annotation import map_fields as fields
+from auto_annotation import map_source as src
+
+SPLIT_FILE = Path(__file__).resolve().parent / "config/scene_split_v2.csv"
 SPLIT_SHA = "81ec56097e0a99aa5275bbe5cbb4dd5bfa41cb3e51a24692ae874c806705a629"
 
 
@@ -182,22 +182,26 @@ def _read(archive, directory, identity, origin):
         grp["light_table"] = (
             "MISSING"
             if not light
-            else "EMPTY"
-            if not light["rows"]
-            else "HAS_GEOMETRY"
-            if light["unique_joinable"]
-            else "NULL_ID_AND_GEOMETRY"
-            if not light["with_id"] and not light["geometry_rows"]
-            else "NO_UNIQUE_GEOMETRY"
+            else (
+                "EMPTY"
+                if not light["rows"]
+                else (
+                    "HAS_GEOMETRY"
+                    if light["unique_joinable"]
+                    else (
+                        "NULL_ID_AND_GEOMETRY"
+                        if not light["with_id"] and not light["geometry_rows"]
+                        else "NO_UNIQUE_GEOMETRY"
+                    )
+                )
+            )
         )
         groups[root] = grp
     lanes = any(g["summary"]["lanes"] for g in groups.values())
     kind = (
         "PARQUET_LANES"
         if lanes
-        else "XODR_ONLY"
-        if xodr and xodr["tags"]["lane"]
-        else "NO_CONFIRMED_LANES"
+        else "XODR_ONLY" if xodr and xodr["tags"]["lane"] else "NO_CONFIRMED_LANES"
     )
     return dict(
         format=store.FORMAT,
@@ -277,7 +281,7 @@ def verify_existing(clip, pref):
 
 def migrate(clip, record, pref):
     """Under the batch lock, validate both stores before any same-filesystem rename."""
-    from alpasim_dataset_tools import jepa_grid as grid
+    from auto_annotation import grid
 
     raw = store.location(clip, "raw")
     mesh = store.location(clip, "mesh")
@@ -435,7 +439,7 @@ def main():
     parser.add_argument("--usdz-dir", type=Path, action="append", default=[])
     parser.add_argument("--hub", type=Path, action="append", default=[])
     args = parser.parse_args()
-    args.project = h.ROOT
+    args.project = Path(__file__).resolve().parents[1]
     args.raw = args.raw.expanduser().resolve()
     if not 1 <= args.start <= args.end:
         parser.error("Expected an inclusive scene index range")

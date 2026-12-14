@@ -7,16 +7,12 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import jepa_preview as preview
 import numpy as np
-import test_jepa_maps as fixtures
 from alpasim_dataset_tools import capture_identity as ci
-from alpasim_dataset_tools.jepa_static import (
-    StaticMap,
-    directions,
-    polygon,
-    segment_pixels,
-)
+
+from auto_annotation import preview
+from auto_annotation.static_map import StaticMap, directions, polygon, segment_pixels
+from auto_annotation.tests import test_maps as fixtures
 
 
 def poly(*pts, z=0):

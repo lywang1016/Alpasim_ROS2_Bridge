@@ -6,7 +6,7 @@ import re
 from collections import Counter, defaultdict
 from xml.etree import ElementTree as ET
 
-from jepa_map_source import AuditError
+from auto_annotation.map_source import AuditError
 
 STOP = "TRAFFIC_SIGN_REGULATORY_R1_STOP"
 

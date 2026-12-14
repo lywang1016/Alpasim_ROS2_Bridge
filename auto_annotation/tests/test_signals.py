@@ -9,13 +9,14 @@ from argparse import Namespace
 from pathlib import Path
 from urllib.parse import unquote
 
-import jepa_projection as proj
-import jepa_signals as sig
 import numpy as np
-import test_jepa_maps as fixtures
-import test_jepa_static as states
 from alpasim_dataset_tools import capture_identity as ci
 from PIL import Image
+
+from auto_annotation import projection as proj
+from auto_annotation import signals as sig
+from auto_annotation.tests import test_maps as fixtures
+from auto_annotation.tests import test_static as states
 
 EGO = (np.zeros(3), np.array([0.0, 0, 0, 1]))
 LID = sig.sync.CAMERAS["front_wide"]

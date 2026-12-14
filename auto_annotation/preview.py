@@ -16,14 +16,15 @@ import zlib
 from collections import Counter
 from pathlib import Path
 
-import jepa_maps as maps
-import jepa_preview_svg as svg
 import numpy as np
 from alpasim_dataset_tools import capture_identity as ci
-from alpasim_dataset_tools import jepa_grid as v1
 from alpasim_dataset_tools import jepa_map_store as store
 from alpasim_dataset_tools import jepa_sync as sync
-from alpasim_dataset_tools.jepa_static import CHANNELS, Z_TOL, M, N, StaticMap, local
+
+from auto_annotation import grid as v1
+from auto_annotation import maps
+from auto_annotation import preview_svg as svg
+from auto_annotation.static_map import CHANNELS, Z_TOL, M, N, StaticMap, local
 
 ACTORS = svg.ACTORS
 LABELS = {
@@ -68,9 +69,13 @@ def raw_check(vmap, folder, manifest):
 
     group_names = [k for k, v in manifest["groups"].items() if v["summary"]["lanes"]]
     if len(group_names) != 1:
-        return dict(
-            status="NO_UNIQUE_PARQUET_LANE_SOURCE", map_status=manifest["map_status"]
-        ), {}
+        return (
+            dict(
+                status="NO_UNIQUE_PARQUET_LANE_SOURCE",
+                map_status=manifest["map_status"],
+            ),
+            {},
+        )
     root = group_names[0]
     summary = dict(
         status="COMPARED",
@@ -276,7 +281,7 @@ def overview(geom):
 
 
 def page(target, scenes, title="JEPA · BEV V2.1"):
-    template = Path(__file__).with_name("jepa_preview.html").read_text(encoding="utf8")
+    template = Path(__file__).with_name("preview.html").read_text(encoding="utf8")
     payload = json.dumps(
         dict(
             scenes=scenes,

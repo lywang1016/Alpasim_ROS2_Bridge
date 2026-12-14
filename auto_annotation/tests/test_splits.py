@@ -8,8 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID
 
-import jepa_splits as audit
 import pandas as pd
+
+from auto_annotation import splits as audit
 
 
 def uid(n):

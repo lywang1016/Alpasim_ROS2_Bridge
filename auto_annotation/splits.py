@@ -15,8 +15,9 @@ from pathlib import Path
 from urllib.request import urlopen
 
 import pandas as pd
-import run_gt_dataset_streaming_static_occupancy as capture
 from alpasim_dataset_tools import capture_identity as ci
+
+from ros2_ws.scripts import run_gt_dataset_streaming_static_occupancy as capture
 
 REPO = "nvidia/PhysicalAI-Autonomous-Vehicles"
 REVISION = "bde0359c8eb260a80b62b7e92efc1ef67347bfb8"

@@ -14,14 +14,15 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from urllib.parse import quote
 
-import jepa_map_fields as fields
-import jepa_maps as maps
-import jepa_projection as proj
 import numpy as np
 from alpasim_dataset_tools import capture_identity as ci
 from alpasim_dataset_tools import jepa_map_store as store
 from alpasim_dataset_tools import jepa_sync as sync
-from alpasim_dataset_tools.jepa_static import StaticMap
+
+from auto_annotation import map_fields as fields
+from auto_annotation import maps
+from auto_annotation import projection as proj
+from auto_annotation.static_map import StaticMap
 
 VIEWS = ("front_wide", "front_tele")
 SIGNS = np.array(list(itertools.product((-0.5, 0.5), repeat=3)))
@@ -88,7 +89,9 @@ def xy(curve):
 def read_map(clip, ident, pref):
     directory = store.location(clip, "raw")
     if not directory.exists():
-        raise ValueError("Missing raw map. First run jepa maps on this recording.")
+        raise ValueError(
+            "Missing raw map. First run bash auto_annotation/run maps on this recording."
+        )
     manifest = maps.validate_existing(directory, ident, pref)
     roots = [k for k, g in manifest["groups"].items() if g["summary"]["lanes"]]
     if len(roots) != 1:

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""NuRec version lookup and bounded random reads. Use only in the simulation interpreter."""
+"""NuRec version lookup and bounded random reads."""
 
 import io
 import os

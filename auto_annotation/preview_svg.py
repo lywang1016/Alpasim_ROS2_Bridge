@@ -6,7 +6,8 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from alpasim_dataset_tools.jepa_static import M, N
+
+from auto_annotation.static_map import M, N
 
 # Display names, swatches and default visibility. The same order is used by the
 # interactive page and by the standalone SVGs written alongside the QA masks.

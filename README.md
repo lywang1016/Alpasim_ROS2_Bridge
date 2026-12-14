@@ -165,6 +165,8 @@ colcon build --base-paths src --packages-select ego_vehicle_description'
 | `ros2_ws/src/ego_vehicle_description/` | URDF、RViz 布局与启动文件 |
 | `ros2_ws/src/alpasim_dataset_tools/` | 数据采集与 clip 管理 |
 | `ros2_ws/scripts/` | 主机准备、`ros_sim` 统一入口和录制脚本 |
+| `auto_annotation/` | 离线标注入口、划分表、BEV、地图、灯态和标志识别、英文复核页面和测试 |
+| `jepa_training/` | 独立的训练目录，当前预留 |
 
 源码和六路 RViz 布局随 Git 同步。各 checkout 的大文件、构建产物和凭证由该机器生成。
 
@@ -175,6 +177,7 @@ colcon build --base-paths src --packages-select ego_vehicle_description'
 | `.local/edge-sdk/`、`.local/edge-venv/` | 官方 Edge SDK 及独立推理环境 |
 | `~/.cache/huggingface/hub/`（或设置的 `HF_HUB_CACHE`） | 官方 snapshot 和模型权重，供同一机器共享 |
 | `.local/edge-checkpoint.txt` | 本 checkout 使用的权重路径 |
+| `auto_annotation/.venv/`、`auto_annotation/models/` | 标注环境、Autoware 灯态模型和 YOLO11s 标志模型 |
 | `src/runtime/edge_nav_data/v5_anonymized/` | 已下载的官方 V5 路线索引 |
 | `data/nre-artifacts/` | NuRec 场景缓存 |
 | `runs/edge-ros-*/`、`runs/gt-ros-*/` | Edge 闭环与 GT 回放的每轮仿真日志 |
@@ -199,9 +202,26 @@ GT 回放的四终端启动命令见上文。`alpasim_planning` 还提供 `synth
 维护 AlpaSim 核心时，可查看 [上游项目](https://github.com/NVlabs/alpasim)、[贡献与坐标约定](CONTRIBUTING.md) 和 [运行手册](docs/OPERATIONS.md)。许可证见 [LICENSE](LICENSE)。
 
 <!-- jepa-capture-v1 -->
-## 采集六路 NuRec 数据和生成 JEPA 标签
+## 六路 NuRec 数据采集与离线自动标注
 
-在已经跑通统一版 GT 回放的主机上，从仓库根目录执行。先关掉正在运行的 RViz、ROS 桥接、planner、driver、其他录制器和仿真。采集入口直接加载本次 checkout 的 Python 源码，使用已经构建的 Jazzy 消息和 AlpaSim 虚拟环境。此次升级不改消息接口，已部署的机器无需重新编译。全新机器仍按本页开头配置依赖，并确认 Hugging Face 账号能读 NuRec。
+只做离线处理时，直接按下方步骤配置标注环境即可。采集新数据需要先跑通统一版 GT 回放。开始采集前请关掉正在运行的 RViz、ROS 桥接、planner、driver、其他录制器和仿真。采集入口直接加载本次 checkout 的 Python 源码，使用已经构建的 Jazzy 消息和 AlpaSim 虚拟环境。此次升级不改消息接口，已部署的机器无需重新编译。全新机器仍按本页开头配置依赖，并确认 Hugging Face 账号能读 NuRec。
+
+### 代码和数据放在哪里
+
+| 仓库内目录 | 职责 | 常用入口 |
+| --- | --- | --- |
+| `ros2_ws/` | 仿真、控制、录制六路视频和保存原始地图 | `bash ros2_ws/scripts/jepa check`、`collect` |
+| `auto_annotation/` | 离线审核、场景划分、地图补存、BEV 生成和预览、交通设施投影、灯色和标志识别 | `bash auto_annotation/run help` |
+| `jepa_training/` | 为后续训练预留，暂时只有忽略规则 | 尚无训练入口 |
+
+在仓库根目录运行。首次配置离线工具需要 uv、Python 3.12 和网络，已使用旧版的机器也请执行一次。环境位于 `auto_annotation/.venv/`，模型位于 `auto_annotation/models/`。两者不提交到 Git。录制数据和报告可放在仓库以外，路径直接传给命令。
+
+```bash
+bash auto_annotation/run setup
+bash auto_annotation/run test
+```
+
+已有录制可以直接进入对应的离线步骤。离线工具与录制端共用仓库中的纯 Python 数据读取与一致性检查代码，保留整个仓库即可，无需启动 ROS、仿真或 Edge。旧的 `bash ros2_ws/scripts/jepa` 入口仍会把已有的离线子命令转发到新入口。联合标注使用 `bash auto_annotation/run controls`，仅处理灯色可以继续使用 `bash auto_annotation/run lights`。训练集划分 CSV 已迁到 `auto_annotation/config/`，场景分配不变。
 
 ### 第一次试采
 
@@ -209,8 +229,8 @@ GT 回放的四终端启动命令见上文。`alpasim_planning` 还提供 `synth
 bash ros2_ws/scripts/jepa check
 bash ros2_ws/scripts/jepa collect "$HOME/data/data_NuRec_v3" --dry-run
 bash ros2_ws/scripts/jepa collect "$HOME/data/data_NuRec_v3" 1 2
-bash ros2_ws/scripts/jepa audit "$HOME/data/data_NuRec_v3"
-bash ros2_ws/scripts/jepa bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v3"
+bash auto_annotation/run audit "$HOME/data/data_NuRec_v3"
+bash auto_annotation/run bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v3"
 ```
 
 `check` 检查 ROS、六路话题、依赖和合成测试。`--dry-run` 在数据根目录建立场景清单快照并显示选中数，不下载场景，不启动仿真。`1 2` 是综合清单的闭区间序号，不代表目录后缀。请先确认 `Selected` 的总数和打印的来源目录符合预期。试采两条可以同时检查场景切换和标定更新。
@@ -224,7 +244,7 @@ bash ros2_ws/scripts/jepa bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v
 有了 `collect --dry-run` 或试采保存的 `capture_control/candidates.csv`，即可交叉检查完整清单。只读取录制元数据，不启动 ROS、Docker 或 GPU，也不修改采集快照。请使用当时的输入目录，可以单独指定另一个磁盘存放报告。
 
 ```bash
-bash ros2_ws/scripts/jepa splits "$HOME/data/data_NuRec_v3" "$HOME/data/jepa_audit"
+bash auto_annotation/run splits "$HOME/data/data_NuRec_v3" "$HOME/data/jepa_audit"
 ```
 
 - `--expect-scenes 2369` 可检查本轮目录规模。程序还比对排序后的完整逻辑 ID 集合。参考清单由 AlpaSim 的 `public_2604`、`public_2601`、本地 0.96.0 的 `public_2601` 和 `public_2507` 重建。
@@ -241,8 +261,8 @@ bash ros2_ws/scripts/jepa splits "$HOME/data/data_NuRec_v3" "$HOME/data/jepa_aud
 
 ```bash
 raw="$HOME/data/data_NuRec_v3"
-bash ros2_ws/scripts/jepa maps "$raw" 1 2
-bash ros2_ws/scripts/jepa maps "$raw" 1 2 --check-only
+bash auto_annotation/run maps "$raw" 1 2
+bash auto_annotation/run maps "$raw" 1 2 --check-only
 ```
 
 - 补存先查本机资源与对应版本的 Hugging Face 缓存。可追加 `--usdz-dir DIR` 指定含 `<artifact_uuid>.usdz` 的目录，或用 `--hub DIR` 指定缓存根目录。缺失时使用本机登录凭据分段读取指定发布版本，每个资源最多读取 32 MiB，不自动下载整个 USDZ。`--offline` 只查本机。`--check-only` 只检查已留存的地图，不下载。
@@ -255,7 +275,7 @@ bash ros2_ws/scripts/jepa maps "$raw" 1 2 --check-only
 bash ros2_ws/scripts/jepa collect "$raw" --bev-v2 --dry-run
 ```
 
-该选项使用 `ros2_ws/config/jepa_scene_split_v2.csv`，仅选择训练 1,761、验证 220、测试 221 个场景及其指定资源。版本不匹配会报告错误，未分配场景跳过。实际录制时从临时 USDZ 留存地图，并在通过原有采集检查和地图文件校验后完成录制。已录制场景缺地图时先运行 `maps`。本步骤仅保留原始资料，尚未生成 V2.1 栅格或视觉信号。下方不带该参数的命令仍用于原版流程。
+该选项使用 `auto_annotation/config/scene_split_v2.csv`，仅选择训练 1,761、验证 220、测试 221 个场景及其指定资源。版本不匹配会报告错误，未分配场景跳过。实际录制时从临时 USDZ 留存地图，并在通过原有采集检查和地图文件校验后完成录制。已录制场景缺地图时先运行 `maps`。本步骤仅保留原始资料，尚未生成 V2.1 栅格或视觉信号。下方不带该参数的命令仍用于原版流程。
 
 ### Step 5　统一地图目录与预览 BEV
 
@@ -273,8 +293,8 @@ bash ros2_ws/scripts/jepa collect "$raw" --bev-v2 --dry-run
 ```bash
 raw="$HOME/data/data_NuRec_v3"
 out="$HOME/data/bev_NuRec_v3_step5"
-bash ros2_ws/scripts/jepa maps "$raw" 1 2 --migrate
-bash ros2_ws/scripts/jepa preview "$raw" "$out" 1 2
+bash auto_annotation/run maps "$raw" 1 2 --migrate
+bash auto_annotation/run preview "$raw" "$out" 1 2
 ```
 
 - `--migrate` 仅移动已验证的 `map_raw` 和可选的 `static_raw`。它在采集锁内逐 clip 校验并在同一文件系统内重命名。中断后可以重跑。内容损坏、身份错误、重定向目录或同类目录新旧并存时拒绝合并该项。逐个目录原子移动，批次不整体回滚。已迁移时输出 `verified`。历史报告里的 `map_raw_verified` 等字段保留原名。未补存的场景先运行上面的 `maps` 命令。
@@ -288,12 +308,12 @@ bash ros2_ws/scripts/jepa preview "$raw" "$out" 1 2
 
 ### Step 6A · 前视图像投影与交通设施关联检查
 
-在仓库根目录运行。使用已完成的六相机录制和 Step 4 已核验的原始地图。只读输入，沿用现有的主机 Python 环境，无需 ROS、Docker、GPU、下载模型或重采。
+在仓库根目录运行。使用已完成的六相机录制和 Step 4 已核验的原始地图。只读输入，使用本地标注环境，无需 ROS、Docker、GPU、下载模型或重采。
 
 ```bash
 raw="$HOME/data/data_NuRec_v3"
 out="$HOME/data/bev_NuRec_v3_step6a"
-bash ros2_ws/scripts/jepa signals "$raw" "$out" 1 2
+bash auto_annotation/run signals "$raw" "$out" 1 2
 ```
 
 打开终端 `Open` 行中的本地地址。英文页面优先显示灯头或 STOP 投影，尽量选择有明确车道关联、两个镜头都能投影的目标。用 **Front wide** 和 **Front tele** 切换同一时刻，用左右键或时间轴检查连续帧。选中标记可锁定同一个地图 ID。放大图中的十字线是投影中心，点击目测中心即可查看以原图像素计算的偏差，向右和向下为正。偏差读数只在页面显示。
@@ -304,14 +324,72 @@ bash ros2_ws/scripts/jepa signals "$raw" "$out" 1 2
 - 地图总量、中心落入画面的数量和肉眼可辨的数量含义不同。图中空心点为当前相机没有投影中心的地图目标。薄荷绿色高亮有明确关系的车道，白色等待线须与这些车道有可验证的关联。前视图仅投影 ROS 地图显式等待线作几何参考。BEV 俯视图叠加各高度的地图几何，立交处需复核。
 - `NO_MAP_OBJECTS` 表示缺少可用灯头和标志几何，`NO_IN_FRAME_CENTERS` 表示选中帧的两路相机里均无目标中心。两者均可查看原图。空记录不等于道路上没有信号灯。只有严格的 R1 STOP 属于 STOP，STOP AHEAD 归为其他标志。此步不推断可见性、灯色、灯头朝向或通行权，不写入训练标签。
 - `--axes auto` 从前相机位姿检查光轴，支持 optical 和 FLU。手动指定 `--axes optical` 或 `--axes flu` 仅用于已核实的标定。默认 `--timing auto` 对滚动快门用当前和前一帧位姿近似行列曝光时间，缺少前一帧或快门参数则使用曝光结束位姿。`--timing close` 强制使用曝光结束位姿便于比较。若存在挡风玻璃畸变项或宽高比变化，检查页面的 **Projection details**。
-- 若缺少地图，先运行上面的 `jepa maps`。若时间戳索引、标定、场景或校验不一致，先查 `summary.json` 的 `errors`。有错误时命令返回非零，已成功的片段仍可单独检查。
+- 若缺少地图，先运行上面的 `bash auto_annotation/run maps`。若时间戳索引、标定、场景或校验不一致，先查 `summary.json` 的 `errors`。有错误时命令返回非零，已成功的片段仍可单独检查。
+
+### Step 6B · 同时识别信号灯和道路标志
+
+在已完成 `setup` 的仓库根目录执行。下例使用 Step 6A 的连续投影报告，初始显示第二个片段的灯头 L31。它仍会处理该片段内所有灯头和两路前视画面中的交通标志。去掉 `--clip test_clip_002` 可以处理该报告中的所有片段。
+
+```bash
+bash auto_annotation/run controls "$HOME/data/bev_NuRec_v3_step6a" \
+  "$HOME/data/bev_NuRec_v3_step6b" --latest --clip test_clip_002 --focus L31
+```
+
+如果有多个版本的投影，`--latest` 会按各份 `summary.json` 的修改时间选择最新一份。请核对终端的输入路径。为了复现实验，可以把第一个路径改为确定的 `signals-*` 子目录并去掉 `--latest`。已有报告可以直接使用，非便携报告需要能按原相对路径找到 JPEG。若没有报告或原始数据已搬家，重新执行以下投影命令。无需重新采集。
+
+```bash
+bash auto_annotation/run signals "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v3_step6a" 1 2
+```
+
+新的 `controls-*` 目录写完后才会发布。出现错误时不保留半份结果。两个页面均为英文，内嵌局部图像，分享前请确认数据权限。
+
+| 输出 | 用途 |
+| --- | --- |
+| `index.html` | 广角、长焦灯色复核，点击 **Traffic signs** 进入同一片段的标志复核 |
+| `signs.html` | 搜索 S 编号、地图 ID 或类型，查看地图与相机结论、重叠程度及冲突，**Unmatched detections** 展示未关联的视觉结果 |
+| `summary.json` | 模型版本、校验值、阈值、各片段统计。灯态统计见 `clips[i]`，标志统计见 `clips[i].signs` |
+| `test_clip_XXX/lights.jsonl` | 每帧每个投影灯头的两路图像结果、类别分数、候选和时序确认 |
+| `test_clip_XXX/sign_inventory.json` | 地图上全部有效标志及关联车道，包括当前视野之外的标志 |
+| `test_clip_XXX/signs.jsonl` | `detections` 保存各相机经过筛选的视觉检测，`observations` 保存投影标志的地图类别、图像证据、时序确认与 `map_check` |
+
+按 `scene_id`、`recording_uuid`、`index`、`stamp_ns` 对齐两份逐帧输出。同一地图目标用片段内的类型和 `map_id` 识别。灯头与标志可以有相同数字 ID，L、S 编号仅用于本片段显示。
+
+#### 两个模型与复核规则
+
+- 灯态使用 [Autoware 车用信号灯 MobileNetV2](https://huggingface.co/AutowareFoundation/traffic_light_classifier/tree/527c4905afd8f1bfcc03253529a105f7fa5a6d36)。按 Step 6A 投影在原图裁剪，比较原框与扩边框，保留红灯加绿色箭头等复合结果。该模型的[微调数据来自日本](https://autowarefoundation.github.io/autoware_universe/latest/perception/autoware_traffic_light_classifier/)，需要复核本地数据。
+- 标志使用 [JC-Traffic-Sign-Detection 的 YOLO11s 权重](https://huggingface.co/cvtechniques/JC-Traffic-Sign-Detection/tree/2cb01e6788b82d904a1d1e35646e171a1b622fe7/trainv11/weights)，覆盖 21 类美式标志。包括 STOP、YIELD、禁止驶入、禁止左转、禁止右转、行人过街和 15 至 85 每隔 5 一个数值的限速标志。模型类别有限，地图中的普通信息牌、学校标志或特定时段禁转等无法穷举。限速数值保留原类别，不能据此核实单位或适用车道。
+- 逐帧独立检测广角和长焦整图。保留得分至少 0.20 且通过重叠抑制的检测。匹配只用几何，要求完整投影框和检测框互为最优，交并比至少 0.25，与次优差至少 0.10。无唯一匹配的检测保留空地图 ID。标志单视角默认要求两框短边均至少 8 像素、得分至少 0.50、前两类得分差至少 0.10。
+- 任一可靠视角可以提供单帧 `candidate`。两个可靠视角冲突时为 `unknown`。默认要求同一 ID 连续两帧相隔 100 ms 且类别相同才计入 `confirmed`。不向过去回填，断帧或不确定时从头确认。抽帧报告可能只有候选，复核时建议使用完整 10 Hz 投影。
+- `map_check` 仅比较明确可比的类别，输出 `agree`、`conflict`、`family_only`、`not_comparable` 或 `unknown`。地图类别不填充视觉输出。地图 STOP 与视觉 YIELD 会保留冲突，STOP AHEAD 也不能当成 STOP。限速只比较标志大类。无法识别不等于没有标志。
+- 初始阈值用于试采。可用 `--sign-threshold` 调整标志得分门槛，用 `--threshold` 调整灯色门槛，用 `--confirm` 调整两者的确认帧数。统计的确认比例只反映覆盖率。此步尚未判定车道通行权、遮挡、朝向或真值，不改原始数据，也不写入训练张量。
+
+#### 首次安装与缓存
+
+`bash auto_annotation/run setup` 下载固定版本的两个模型，并核验文件 SHA-256。首次安装标志检测器需要访问 Hugging Face、PyPI 和 PyTorch 的 CPU 软件源。uv 会临时安装 CPU 版 PyTorch 和 Ultralytics，按固定版本在本地导出 ONNX，核对输出后自动清理临时环境。uv 可能保留下载缓存。模型保存在 `auto_annotation/models/`，不随仓库提交。后续离线推理使用 ONNX Runtime CPU，无需训练、ROS、Docker 或 GPU。仅处理信号灯的机器可以运行 `bash auto_annotation/run setup --lights-only`。
+
+#### 仅识别信号灯
+
+使用 [Autoware 的预训练 MobileNetV2 分类器](https://huggingface.co/AutowareFoundation/traffic_light_classifier/tree/527c4905afd8f1bfcc03253529a105f7fa5a6d36)。`setup` 下载并核对固定版本 ONNX 和标签表的 SHA-256。推理用 ONNX Runtime CPU，不训练模型，不上传图像。以下命令复用上一步的报告，先看第二条记录中的 L31。
+
+```bash
+bash auto_annotation/run lights "$HOME/data/bev_NuRec_v3_step6a" \
+  "$HOME/data/bev_NuRec_v3_step6b" --latest --clip test_clip_002 --focus L31
+```
+
+- `--latest` 按报告的 `summary.json` 修改时间选择，核对终端中打印的输入路径。需要固定输入时直接传一个 `signals-*` 子目录并去掉 `--latest`。默认报告仍要能按相对路径找到原始 JPEG。若已移动数据，按新路径重新运行 Step 6A。也可读 Step 6A 的 `--portable` 报告。
+- `--clip` 限制处理的片段，去掉它会处理报告中的所有片段。`--focus` 只决定打开复核页面时显示的灯头。检查灯态切换时用连续的 10 Hz 报告。若 6A 仅抽取了少数帧，请先按上面的默认命令生成连续报告。
+- 在终端 `Open` 给出的本地链接查看并列的广角、长焦裁剪和分类结果。重点检查远距小目标、遮挡、夜间光晕、灯色变化和箭头。每个灯头在一帧中只计一次。报告中的确认占比反映覆盖率，准确率需要另做人工抽查。该模型的[微调数据来自日本信号灯](https://autowarefoundation.github.io/autoware_universe/latest/perception/autoware_traffic_light_classifier/)，其他路口的布局可能不同。
+- `lights-*/summary.json` 保存运行参数、模型来源和统计。`test_clip_XXX/lights.jsonl` 保存时间戳和每帧的 `observations`，包含地图 ID、车道关联、每个视角的原始分数、单帧 `candidate` 和时序确认的 `confirmed`。没有投影到视野里的灯头不产生观测。英文复核页面内嵌裁剪图，分享前注意数据权限。
+- 只处理地图灯头在广角或长焦中的投影。对短边至少 8 像素的完整投影框，分别识别原框和每侧外扩 12% 的框。两个结果一致、分类非 unknown 且得分均至少 0.8 才采用该视角。只有一个视角可靠时可单独使用。两个可靠视角相互矛盾时保留 unknown。
+- 同一灯头连续两帧相隔 100 ms 且结果相同才确认。断帧、冲突或未知会重置确认，首帧和切换后的第一帧保留待定状态。只使用当前与历史信息。`--min-pixels`、`--padding`、`--threshold`、`--confirm` 均可调整。这些是试采参数，尚未按本数据集标定。
+- 保留红灯与绿色方向箭头同时点亮的组合。单灯的观测和地图的车道关联不足以确认车道通行权，遮挡和灯头朝向也没有自动核验。单独的 lights 命令不做交通标志检测。结果单独保存以供抽查，暂不写入 JEPA 训练张量。
 
 ### 全量采集及恢复
 
 ```bash
 bash ros2_ws/scripts/jepa collect "$HOME/data/data_NuRec_v3"
-bash ros2_ws/scripts/jepa audit "$HOME/data/data_NuRec_v3"
-bash ros2_ws/scripts/jepa bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v3"
+bash auto_annotation/run audit "$HOME/data/data_NuRec_v3"
+bash auto_annotation/run bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v3"
 ```
 
 同一命令可续跑。正常退出并通过校验的 `scene_id` 跳过，失败项按新目录号重试，已有原始 clip 不覆盖。旧四路入口继续沿用四路，请为六路使用新目录。Ctrl+C 可停止，未完成的 `.tmp` 不参与训练。使用终端复用器可在 SSH 断线后继续运行。试采后按 `Raw projection` 核对磁盘余量。这个估计仅按已完成 clip 的文件字节数外推，实际大小和渲染场景、文件系统、失败项、标签及临时空间有关。留出足够余量。
@@ -354,8 +432,8 @@ bash ros2_ws/scripts/jepa bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v
 如遇 `sufficient_coverage` 失败，可单独导出纯 BEV 标签。此入口读取正常完成的 clip，也读取已正常结束、身份验证成功且仅因覆盖率失败的 `.tmp`。不会将它们改成采集成功。中断、地图或场景错配等记录会跳过。按 scene_id 去重，完整 clip 优先。输出目录与普通标签目录分开，只有 `windows_bev.csv` 可用于训练，`image_rows` 全部为 `None`。`static_available=false` 表示本场缺少静态 mesh，依然可能包含矢量地图和参与者。
 
 ```bash
-bash ros2_ws/scripts/jepa audit "$HOME/data/data_NuRec_v3" --bev-only
-bash ros2_ws/scripts/jepa bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v3_states" --bev-only
+bash auto_annotation/run audit "$HOME/data/data_NuRec_v3" --bev-only
+bash auto_annotation/run bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v3_states" --bev-only
 ```
 
 需重新试采六路时，保留现有目录，原命令加 `--pace 0.5` 可减轻主机压力。重试生成新的 clip 序号，按 `scene_id` 对比结果。纯 BEV 导出和原来的采集状态独立。
@@ -377,11 +455,11 @@ bash ros2_ws/scripts/jepa bev "$HOME/data/data_NuRec_v3" "$HOME/data/bev_NuRec_v
 以下示例读取第一个连续样本，默认历史 10 帧包含 t0，未来 64 帧为 +0.1 至 +6.4 秒。`bev.npz` 中的栅格以每帧自车为中心。`load_window` 直接用世界坐标周车框重新投影所有帧，固定在 t0 自车坐标，避免多次插值。自车运动来自实际执行的位姿，单位为米和弧度。
 
 ```bash
-.local/alpasim-venv/bin/python - <<'PY'
+auto_annotation/.venv/bin/python - <<'PY'
 import csv, sys
 from pathlib import Path
 sys.path.insert(0, "ros2_ws/src/alpasim_dataset_tools")
-from alpasim_dataset_tools.jepa_grid import load_window
+from auto_annotation.grid import load_window
 
 root = Path.home() / "data" / "bev_NuRec_v3"
 with (root / "windows_bev.csv").open() as stream:

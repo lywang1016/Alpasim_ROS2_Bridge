@@ -8,7 +8,7 @@ from collections import defaultdict
 
 import numpy as np
 
-from .jepa_grid import local_xy
+from auto_annotation.grid import local_xy
 
 N, M = 256, 0.5
 CHANNELS = (

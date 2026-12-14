@@ -18,12 +18,13 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import edge_host as h
-import jepa_maps as maps
 import ros_docker
 import run_gt_dataset_streaming_static_occupancy as legacy
 from alpasim_dataset_tools import capture_identity as ci
 from alpasim_dataset_tools import jepa_map_store as store
 from alpasim_dataset_tools.jepa_sync import CAMERAS, PROFILE
+
+from auto_annotation import maps
 
 SCRIPTS = h.SCRIPTS
 BRIDGE = h.WS / "src/alpasim_bridge"
@@ -421,7 +422,10 @@ def prepare(a, manifest, row, work):
     if code:
         raise RuntimeError(f"Download/preflight status {code}")
     info = ci.read_json(work / "preflight.json")
-    if "bev_revision" in row and info.get("download_commit") != maps.src.COMMITS[row["bev_revision"]]:
+    if (
+        "bev_revision" in row
+        and info.get("download_commit") != maps.src.COMMITS[row["bev_revision"]]
+    ):
         raise ValueError("Preflight did not confirm the pinned HF commit")
     ready = legacy.wait_ready(a.raw, 20)
     if ready.get("recorder_version") != PROFILE:
@@ -575,9 +579,7 @@ def collect_scene(a, manifest, entry, stack):
             )
             stage = ci.control_dir(a.raw) / "geometry" / sid
             path = (
-                work
-                / "nre-artifacts/all-usdzs"
-                / (identity["artifact_uuid"] + ".usdz")
+                work / "nre-artifacts/all-usdzs" / (identity["artifact_uuid"] + ".usdz")
             )
             map_stage = None
             try:
@@ -618,7 +620,11 @@ def collect_scene(a, manifest, entry, stack):
                 )
                 return False
             finally:
-                if map_stage is not None and map_stage.is_dir() and not map_stage.is_symlink():
+                if (
+                    map_stage is not None
+                    and map_stage.is_dir()
+                    and not map_stage.is_symlink()
+                ):
                     shutil.rmtree(map_stage)
                 if stage.is_dir():
                     shutil.rmtree(stage)
@@ -677,7 +683,7 @@ def collect(a):
             if missing_maps:
                 message = (
                     f"{len(missing_maps)} existing clips need map backfill. "
-                    "Run bash ros2_ws/scripts/jepa maps RAW START END."
+                    "Run bash auto_annotation/run maps RAW START END."
                 )
                 if not a.dry_run:
                     raise ValueError(message)
@@ -767,7 +773,14 @@ if __name__ == "__main__":
                 check=True,
             )
             subprocess.run(
-                [sys.executable, str(h.WS / "tests/test_jepa_grid.py")], check=True
+                [
+                    sys.executable,
+                    "-m",
+                    "unittest",
+                    "auto_annotation.tests.test_grid",
+                    "ros2_ws.tests.test_jepa_asl",
+                ],
+                check=True,
             )
             print(
                 "Host imports, topic mapping and synthetic grids OK. No simulator launched."

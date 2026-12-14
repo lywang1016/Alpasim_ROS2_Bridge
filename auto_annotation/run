@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+root="$(dirname "$here")"
+help() {
+    cat <<'USAGE'
+bash auto_annotation/run setup [--lights-only]
+bash auto_annotation/run audit RAW [--bev-only]
+bash auto_annotation/run splits RAW OUTPUT [--paav-root DIR] [--offline]
+bash auto_annotation/run maps RAW [START END] [--check-only | --migrate] [--offline]
+bash auto_annotation/run bev RAW OUTPUT [--history 10 --future 64] [--bev-only]
+bash auto_annotation/run preview RAW OUTPUT [START END] [--frames 5]
+bash auto_annotation/run signals RAW OUTPUT [START END] [--portable]
+bash auto_annotation/run lights STEP6A_REPORT OUTPUT [--clip test_clip_002] [--latest]
+bash auto_annotation/run controls STEP6A_REPORT OUTPUT [--latest] [--clip test_clip_002] [--focus L31]
+bash auto_annotation/run test
+Collect using bash ros2_ws/scripts/jepa collect RAW START END --bev-v2
+USAGE
+}
+mode="${1:-help}"
+if (( $# )); then shift; fi
+case "$mode" in
+    -h|--help|help) help; exit 0 ;;
+    setup|test|lights|controls|maps|signals|preview|splits|audit|bev) ;;
+    *) help >&2; exit 2 ;;
+esac
+unset PYTHONHOME VIRTUAL_ENV UV_PROJECT_ENVIRONMENT UV_EXCLUDE_NEWER
+export PYTHONPATH="$root:$root/ros2_ws/src/alpasim_dataset_tools"
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+venv="$here/.venv"
+exe="$venv/bin/python"
+if [[ "$mode" == setup ]]; then
+    if (( $# > 1 )) || [[ -n "${1:-}" && "${1:-}" != --lights-only ]]; then help >&2; exit 2; fi
+    if [[ -L "$venv" || -L "$here/models" ]]; then
+        echo 'Use local annotation directories, without symlinks.' >&2; exit 2
+    fi
+    if [[ ! -x "$exe" ]]; then
+        py=/usr/bin/python3.12
+        if [[ ! -x "$py" ]]; then py=3.12; fi
+        uv --no-config venv --no-project --python "$py" "$venv"
+    fi
+    "$exe" -Is -c 'import sys; assert sys.version_info[:2] == (3,12) and sys.prefix != sys.base_prefix, "Expected a Python 3.12 venv"'
+    uv --no-config pip install --python "$exe" --link-mode copy -r "$here/requirements.txt"
+    "$exe" -sP -m auto_annotation.classifier
+    if (( $# )); then exit 0; fi
+    exec "$exe" -sP -m auto_annotation.sign_setup
+fi
+if [[ ! -x "$exe" && "$mode" != controls && "$mode" != lights && "$mode" != test ]]; then
+    exe="$root/.local/alpasim-venv/bin/python"
+fi
+if [[ ! -x "$exe" ]]; then
+    echo "Run bash auto_annotation/run setup first." >&2; exit 1
+fi
+case "$mode" in
+    audit|bev) exec "$exe" -sP -m auto_annotation.bev "$mode" "$@" ;;
+    test) exec "$exe" -sP -m unittest discover -t "$root" -s "$here/tests" ;;
+    *) exec "$exe" -sP -m "auto_annotation.$mode" "$@" ;;
+esac
