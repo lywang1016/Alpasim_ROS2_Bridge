@@ -63,6 +63,7 @@ def parse(args=None):
         help="Reject assets without usable static columns",
     )
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--batch-plan", type=Path, help="Exact Step 6D scope for --bev-v2")
     p.add_argument(
         "--bev-v2",
         action="store_true",
@@ -100,6 +101,8 @@ def parse(args=None):
         p.error("Need a positive inclusive range and positive timeouts/counts")
     if not 0 < a.pace <= 5 or not 0 <= a.min_free_gib < 1e6:
         p.error("Invalid pace or disk reserve")
+    if a.batch_plan and not a.bev_v2:
+        p.error("--batch-plan requires --bev-v2")
     a.raw = a.raw.expanduser().resolve()
     a.runs = h.inside_checkout(h.ROOT / "runs")
     a.work = a.work_root.expanduser().resolve() if a.work_root else a.runs
@@ -670,6 +673,10 @@ def collect(a):
         done = {r["scene_id"]: r for r in complete}
         if getattr(a, "bev_v2", False):
             candidates = maps.select_candidates(candidates, done)
+            if getattr(a, "batch_plan", None):
+                from auto_annotation.batch_plan import restrict
+
+                candidates = restrict(candidates, a.batch_plan)
             choices = maps.selection()
             missing_maps = []
             for scene, _ in candidates:

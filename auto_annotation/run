@@ -14,6 +14,12 @@ bash auto_annotation/run preview RAW OUTPUT [START END] [--frames 5]
 bash auto_annotation/run signals RAW OUTPUT [START END] [--portable]
 bash auto_annotation/run lights STEP6A_REPORT OUTPUT [--clip test_clip_002] [--latest]
 bash auto_annotation/run controls STEP6A_REPORT OUTPUT [--latest] [--clip test_clip_002] [--focus L31]
+bash auto_annotation/run fusion STEP6A STEP6B OUTPUT [--raw RAW] [--latest] [--clip ID] [--focus L31] [--at 13]
+bash auto_annotation/run batch pilot ROOT [--count 25] [--require-mount PATH]
+bash auto_annotation/run batch collect ROOT
+bash auto_annotation/run batch annotate ROOT
+bash auto_annotation/run batch verify ROOT [--full]
+bash auto_annotation/run batch plan ROOT [--count 25]
 bash auto_annotation/run test
 Collect using bash ros2_ws/scripts/jepa collect RAW START END --bev-v2
 USAGE
@@ -22,7 +28,7 @@ mode="${1:-help}"
 if (( $# )); then shift; fi
 case "$mode" in
     -h|--help|help) help; exit 0 ;;
-    setup|test|lights|controls|maps|signals|preview|splits|audit|bev) ;;
+    setup|test|batch|lights|controls|fusion|maps|signals|preview|splits|audit|bev) ;;
     *) help >&2; exit 2 ;;
 esac
 unset PYTHONHOME VIRTUAL_ENV UV_PROJECT_ENVIRONMENT UV_EXCLUDE_NEWER
@@ -46,7 +52,7 @@ if [[ "$mode" == setup ]]; then
     if (( $# )); then exit 0; fi
     exec "$exe" -sP -m auto_annotation.sign_setup
 fi
-if [[ ! -x "$exe" && "$mode" != controls && "$mode" != lights && "$mode" != test ]]; then
+if [[ ! -x "$exe" && "$mode" != batch && "$mode" != fusion && "$mode" != controls && "$mode" != lights && "$mode" != test ]]; then
     exe="$root/.local/alpasim-venv/bin/python"
 fi
 if [[ ! -x "$exe" ]]; then

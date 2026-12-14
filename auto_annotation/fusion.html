@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Traffic controls · BEV review</title>
+<style>
+:root{color-scheme:dark;--bg:#090e19;--card:#111b2a;--line:#283447;--muted:#a4b4c9;--mint:#76ecd1;--text:#eef4fd;--mono:ui-monospace,'DejaVu Sans Mono',monospace}
+*{box-sizing:border-box}body{margin:0;font:14px/1.46 system-ui,Arial,"DejaVu Sans",sans-serif;color:var(--text);background:var(--bg)}
+main{width:min(1460px,100%);padding:18px 26px;margin:auto}
+header, .bar,.line,.caps,.foot,.tools, .controls{display:flex;align-items:center;gap:10px;justify-content:space-between}
+header{margin-bottom:14px;flex-wrap:wrap}.caps,.kicker{font:600 11px var(--mono);letter-spacing:1.8px;color:var(--mint)}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,2.3vw,30px);font-weight:650;letter-spacing:-.8px;margin-top:3px}h2{font-size:15px;letter-spacing:-.12px;font-weight:630}
+button,input,select{font:inherit;accent-color:var(--mint)}button,select{color:var(--text);background:#19273a;border:1px solid #374760;border-radius:7px;padding:7px 11px;cursor:pointer;max-width:100%;font-size:13px}
+button:hover,select:hover{border-color:#82b9c2;background:#1e3443}
+button:disabled,select:disabled{opacity:.45;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+input[type=checkbox]{vertical-align:-2px;margin:0 5px 0 0}
+.meta{display:flex;gap:6px;align-items:flex-end;flex-direction:column;min-width:0}
+.mono,.id,code{font:12px/1.45 var(--mono);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.id,small,.sub,.foot, label{color:var(--muted);font-size:12px}
+.sub{line-height:1.55}.id{max-width:100%}
+.tag{display:inline-block;font:600 11px/1.5 var(--mono);padding:4px 8px;border-radius:5px;color:#91eacd;background:#173b3b;letter-spacing:.35px}
+#demo{color:#ffd785;background:#3d2f1c}
+[hidden]{display:none!important}
+.layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(385px,1fr);gap:16px;align-items:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;min-width:0}
+.bar{padding:12px 16px;border-bottom:1px solid var(--line);min-height:51px;flex-wrap:wrap}.tools{gap:10px;flex-wrap:wrap;justify-content:flex-start}
+label{white-space:nowrap;cursor:pointer}label:hover{color:#fff}
+#stage{background:#0a111e;position:relative;display:grid;place-items:center;overflow:hidden}
+#map{width:min(100%,max(520px,calc(100vh - 327px)));height:auto;aspect-ratio:1/1;display:block;touch-action:manipulation}
+.key{display:flex;align-items:center;gap:6px;white-space:nowrap;color:#bfcbdb;font-size:11px}
+.legend{display:flex;flex-wrap:wrap;padding:10px 15px;gap:7px 17px;border-block:1px solid var(--line);align-items:center;background:#0d1624}
+.key i{width:8px;height:8px;border-radius:100%;background:var(--c)}.key i.dash,.key i.stroke{height:0;width:18px;border-top:2px dashed var(--c);border-radius:0;background:none}
+.key i.stroke{border-top-style:solid}
+#inset{display:flex;gap:4px;position:absolute;right:12px;top:12px}
+#inset button{padding:4px 8px;font-size:12px}
+.timeline{padding:12px 16px 13px}.time{display:flex;gap:10px;align-items:center;margin-top:5px}
+#strip{height:10px;display:flex;flex:1;border-radius:3px;overflow:hidden;margin-top:6px;cursor:pointer}
+#strip span{flex:1;min-width:0}#slider{width:100%;margin:0;height:20px;cursor:pointer}
+.primary,button.primary:hover{background:var(--mint);color:#09211f;border-color:transparent;font-weight:640;min-width:67px}
+aside{display:flex;flex-direction:column;gap:12px;min-width:0}
+.chunk{padding:14px 16px}.controls{justify-content:flex-start;flex-wrap:wrap;gap:7px}
+#control{flex:1;min-width:125px;max-width:100%;text-overflow:ellipsis}#type{max-width:45%}
+.section{border-top:1px solid var(--line)}.hero{margin:14px 0 4px;display:flex;gap:10px;justify-content:space-between;align-items:center}
+#state{font-size:22px;font-weight:650;letter-spacing:-.45px;overflow-wrap:anywhere}
+#why{font:12px var(--mono);color:var(--muted);text-align:right}
+#kind{margin-bottom:9px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.cam{padding:9px 10px;border:1px solid var(--line);background:#0b1422;border-radius:8px;min-width:0}
+.cam canvas{display:block;width:100%;height:80px;margin:6px 0;border-radius:5px}
+.cam canvas[hidden]{display:none}.cam strong{display:block;margin-top:4px;font-size:13px;font-weight:600;overflow-wrap:anywhere}.cam .sub{font-size:11px}
+#status{margin-top:10px;font-size:12px;color:#cbd5e2}
+.row{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,.9fr);gap:6px;align-items:center}
+.lab{font-size:11px;color:var(--muted);padding:8px 0 6px}
+#lanes{max-height:330px;overflow-y:auto;scrollbar-width:thin}
+#lanes button{text-align:left;width:100%;border:0;border-top:1px solid #263345;background:transparent;border-radius:0;padding:8px 1px;font-size:12px}
+#lanes button:hover,#lanes button.active{background:#1e3542}#lanes button.active{box-shadow:inset 2px 0 var(--mint)}
+#lanes button span{overflow-wrap:anywhere}.row small{display:block;font-size:10px}.row .mono{font-size:11px}
+#related{display:flex;flex-wrap:wrap;gap:5px;margin:9px 0 3px}#related button{padding:5px 8px;font:11px var(--mono)}
+#detail{font-size:12px;overflow-wrap:anywhere}
+#counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:9px}
+.metric b{font:19px var(--mono);display:block;margin-bottom:4px}
+.metric span{font-size:11px;color:var(--muted)}
+.foot{align-items:flex-start;margin:12px 1px 0;line-height:1.55;gap:20px;flex-wrap:wrap}.foot p{max-width:890px}
+#mode{color:var(--mint);white-space:nowrap}#position{color:#e2e8f0}
+#mapMessage{position:absolute;bottom:10px;max-width:77%;border-radius:5px;padding:4px 10px;font-size:12px;background:#0b1322db;color:#cad7ea;text-align:center}
+#coverage h2{margin-bottom:4px}
+@media(max-width:985px){main{padding:14px}.layout{grid-template-columns:minmax(0,1.3fr) minmax(345px,1fr);gap:11px}.bar,.chunk,.timeline{padding:10px}.id{font-size:11px}.legend{gap:6px 12px}.cam canvas{height:67px}}
+@media(max-width:815px){main{padding:10px}.layout{grid-template-columns:1fr}aside{gap:10px}.meta{align-items:flex-start}#map{width:100%}.tools{gap:9px}.id{font-size:10px}.bar{min-height:42px}.time{gap:6px}.foot{gap:6px}.time button{padding:6px 9px}#state{font-size:20px}.metric b{font-size:17px}.line{flex-wrap:wrap}#control{min-width:110px}.controls{gap:5px}#type{max-width:41%}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><div class="kicker">JEPA &nbsp; / &nbsp; BEV V2 &nbsp; / &nbsp; 06C</div><h1>Traffic controls in BEV</h1></div>
+<div class="meta"><div class="controls"><span class="tag" id="demo" hidden>SIMULATED EXAMPLE</span><select aria-label="Clip" id="clip"></select><span class="tag" id="split"></span></div><span class="id" id="scene"></span></div>
+</header>
+<div class="layout">
+<div class="card">
+<div class="bar"><h2>Local map</h2><div class="tools">
+<label><input type="checkbox" id="actors" checked>Actors</label>
+<label><input type="checkbox" id="signs" checked>Signs</label>
+<label><input type="checkbox" id="waits" checked>Wait lines</label>
+<label><input type="checkbox" id="cells">BEV cells</label>
+</div></div>
+<div id="stage"><canvas id="map" width="800" height="800" aria-label="Ego-oriented BEV map. Select a control on the map or in the list."></canvas>
+<div id="inset"><button id="zoom" title="Change map scale">128 m</button><button id="center" title="Center on selected object">Follow ID</button></div>
+<div id="mapMessage" hidden></div></div>
+<div class="legend">
+<span class="key"><i class="stroke" style="--c:#77eed7"></i>Linked lane</span>
+<span class="key"><i class="stroke" style="--c:#b4c2da"></i>Marked wait</span>
+<span class="key"><i class="dash" style="--c:#b4c2da"></i>Implicit wait</span>
+<span class="key"><i style="--c:#ffbd74"></i>Sign</span>
+<span class="key"><i style="--c:#a3b2ca"></i>Unknown</span>
+<span class="key"><i style="--c:#c9a0ff"></i>Partial / arrow</span>
+<span class="key"><i style="--c:#ff7cce"></i>Conflict</span>
+</div>
+<div class="timeline">
+<div class="line"><span class="mono" id="stripTitle">Head history</span><span class="mono" id="position"></span></div>
+<div id="strip" title="Click to seek"></div>
+<input type="range" id="slider" min="0" max="0" step="1" value="0" aria-label="Displayed frame">
+<div class="time"><button id="prev" aria-label="Previous frame">‹</button><button class="primary" id="play">Play</button><button id="next" aria-label="Next frame">›</button>
+<button id="jump" title="Next frame with a confirmed observation">Next hit</button><span class="id" id="stamp" style="margin-left:auto"></span></div>
+</div>
+</div>
+<aside>
+<section class="card">
+<div class="bar"><h2>Selected control</h2><span class="mono" id="tag"></span></div>
+<div class="chunk">
+<div class="controls"><select id="type" aria-label="Control filter"><option value="all">All controls</option><option value="light">Signals</option><option value="sign">Signs</option><option value="reg">STOP / YIELD</option><option value="conflict">Conflicts</option><option value="missing">No wait link</option></select>
+<select id="control" aria-label="Control ID"></select></div>
+<div class="hero"><span id="state"></span><span id="why"></span></div>
+<div class="sub mono" id="kind"></div>
+<div class="grid" id="cams"></div>
+<p id="status"></p>
+</div>
+</section>
+<section class="card">
+<div class="bar"><h2>Lane associations</h2><span class="id" id="nLinks"></span></div>
+<div class="chunk" style="padding-top:3px">
+<div class="lab row"><span>Lane · direction</span><span>Signal evidence</span><span>Wait link</span></div>
+<div id="lanes"></div>
+<div id="related"></div><p class="sub" id="detail"></p>
+</div>
+</section>
+<section class="card chunk" id="coverage"><div class="line"><h2>Map coverage</h2><span class="id">Entire clip</span></div><div id="counts"></div></section>
+</aside>
+</div>
+<div class="foot"><p id="explain">A signal color requires agreement across all mapped heads in a group. Colored lines show observations, never right of way. Select a lane to inspect its other heads and wait IDs.</p><span id="mode"></span></div>
+</main>
+<script>
+"use strict";
+const data=@@DATA@@;
+const $=id=>document.getElementById(id),set=(id,v)=>$(id).textContent=v;
+const color={red:"#ff696f",green:"#59edaa",yellow:"#ffdb62",partial:"#b9a2f8",compound:"#cb9bff",unknown:"#92a4c0",conflict:"#ff7cce",ambiguous_wait:"#ff7cce",overlap:"#fa89d6",sign_conflict:"#fa89d6",map_stop:"#ffb46b",map_yield:"#ffc471",marked_wait:"#c0ccdc",unspecified_wait:"#7a8ca4",implicit_wait:"#8392aa",none:"#94a3bc",sign:"#ffbf79",link:"#79eed6"};
+const clean=s=>String(s).replaceAll("_"," ");
+const pretty=s=>s.includes(",")?s.split(",").map(w=>["red","green","yellow"].includes(w)?w.toUpperCase():"GREEN "+clean(w).toUpperCase()+" ARROW").join(" + "):clean(s).toUpperCase();
+const lamp=v=>color[v]||(v.includes(",")?color.compound:color.sign);
+const opt=(value,label)=>new Option(label,String(value));
+const div=(el,name,content)=>{let o=document.createElement(el);o.className=name;o.textContent=content;return o};
+let clip,g,frame,focus,lane,timer,zoom=128,locked=false,targets=[],seq=0;
+const canvas=$('map'),ctx=canvas.getContext('2d');
+function renderMap(){
+ const f=clip.frames[frame],pose=f.ego_xyzyaw,co=Math.cos(pose[3]),si=Math.sin(pose[3]);
+ const obj=g.objects[focus], selected=obj?.lanes||[];
+ const d=Math.max(2,devicePixelRatio||1), w=canvas.clientWidth||600;
+ if(canvas.width!==Math.round(w*d))canvas.width=canvas.height=Math.round(w*d);
+ ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,w,w);
+ const m=w/zoom, C=w/2,local=([x,y])=>[co*(x-pose[0])+si*(y-pose[1]),co*(y-pose[1])-si*(x-pose[0])];
+ let off=locked&&obj?local(obj.xyz):[0,0];
+ const screen=([x,y])=>[C-(y-off[1])*m,C-(x-off[0])*m],pt=p=>screen(local(p));
+ const stroke=(p,c,t=1,dash=[],fill=false)=>{if(p.length<2)return;
+ ctx.beginPath();for(let j=0;j<p.length;j++){const [x,y]=p[j];if(j===0)ctx.moveTo(x,y);else ctx.lineTo(x,y)}
+ ctx.strokeStyle=ctx.fillStyle=c;ctx.lineWidth=t;ctx.setLineDash(dash);if(fill){ctx.closePath();ctx.fill()}else ctx.stroke();ctx.setLineDash([])};
+ const dot=(x,y,r,c,fill=true)=>{ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=ctx.strokeStyle=c;ctx.lineWidth=1.8;fill?ctx.fill():ctx.stroke()};
+ const label=(x,y,s,c)=>{ctx.font="bold 12px ui-monospace,monospace";const width=ctx.measureText(s).width+10;
+ x=Math.max(1,Math.min(w-width-2,x));y=Math.max(18,Math.min(w-6,y));
+ ctx.fillStyle="#0a1222eb";ctx.fillRect(x,y-15,width,21);ctx.fillStyle=c;ctx.fillText(s,x+5,y)};
+ ctx.lineCap="round";ctx.lineJoin="round";
+ const orig=screen([0,0]),gap=(zoom===64?5:10)*m;
+ for(let ax of [0,1]){for(let v=(orig[ax]%gap+gap)%gap;v<w;v+=gap)
+  stroke(ax===0?[[v,0],[v,w]]:[[0,v],[w,v]],"#1b283b",.75)}
+ for(let l of clip.context?.rails||[]) stroke(l.map(pt),"#364962",.9);
+ for(let e of clip.context?.edges||[]) stroke(e.map(pt),"#a7805e",1.6);
+ for(let [i,path] of Object.entries(g.lanes)){
+   const yes=selected.includes(i), active=lane===i;
+   let l=path.left.map(pt),r=path.right.map(pt);
+   if(yes){
+      const norm=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]);
+      if(norm(l[0],r[0])+norm(l.at(-1),r.at(-1))<norm(l[0],r.at(-1))+norm(l.at(-1),r[0]))r.reverse();
+      stroke([...l,...r],active?"#67ecd543":"#55e5c316",0,[],true);
+   }
+   for(let p of [l,r])stroke(p,active?"#defff5":yes?"#78f1d3bc":"#51668599",active?2.2:yes?1.55:.85);
+ }
+ if($('waits').checked&&!$('cells').checked){
+ for(let active of [false,true])for(let [id,path] of Object.entries(g.waiting)){
+   const linked=path.lanes.some(k=>selected.includes(k)),current=lane&&path.lanes.includes(lane);
+   if(linked!==active)continue;
+   const s=f.waiting[id],col=s?.sign_conflict?color.conflict:s&&s.signal!=="none"?lamp(s.signal):
+     path.rules.length?color.sign:path.implicit?color.implicit_wait:color.marked_wait;
+   const p=path.points.map(pt);
+   if(linked)stroke(p,current?"#e1fff2":"#091621",current?8:6);
+   stroke(p,col,current?4.8:linked?3.9:s?2.65:1.55,path.implicit===true?[4,4]:path.implicit===null?[1,4]:[]);
+ }}
+ if($('cells').checked){
+  for(let [kind,cells] of Object.entries(f.cells)){
+   ctx.fillStyle=color[kind];for(let idx of cells){
+    const [x,y]=screen([64-Math.floor(idx/256)*.5,64-idx%256*.5]);ctx.fillRect(x,y,m*.5+.06,m*.5+.06)
+   }
+  }
+  const [x,y]=screen([64,64]);ctx.strokeStyle="#68819d";ctx.lineWidth=1;ctx.setLineDash([4,5]);ctx.strokeRect(x,y,128*m,128*m);ctx.setLineDash([])
+ }
+ if($('actors').checked)for(let a of f.actors||[]){
+   const [x,y]=screen([a[3],a[4]]);ctx.save();ctx.translate(x,y);ctx.rotate(-a[5]);
+   ctx.fillStyle=["#7aa9f8","#f791c4","#d9ed91","#c4bbf9"][a[2]];ctx.strokeStyle="#0b1321";ctx.lineWidth=1;
+   const length=Math.max(4,a[6]*m),width=Math.max(3,a[7]*m);
+   ctx.beginPath();ctx.roundRect(-width/2,-length/2,width,length,Math.min(2,width*.25));ctx.fill();ctx.stroke();
+   stroke([[-width*.35,-length*.27],[width*.35,-length*.27]],"#16243e",1);ctx.restore();
+ }
+ const [ex,ey]=orig;stroke([[ex,ey-10],[ex+7,ey+8],[ex,ey+5],[ex-7,ey+8]],color.link,0,[],true);
+ targets=[];
+ for(let [tag,o] of Object.entries(g.objects).sort(([k],[l])=>Number(k===focus)-Number(l===focus))){
+    const light=o.kind==="light",sel=tag===focus,record=f.observations[tag],v=record?.label||"unknown";
+    if(!light&&!sel&&!$('signs').checked)continue;
+    const [x,y]=pt(o.xyz);if(x<0||x>w||y<0||y>w)continue;
+    const c=record?.map_check==="conflict"||record?.reason==="camera_conflict"?color.conflict:light?lamp(v):color.sign;
+    const r=sel?6:light?4.2:3.5;targets.push([x,y,tag]);ctx.save();
+    if(sel){dot(x,y,12,"#0d1424dd");dot(x,y,11,"#eef5ff",false)}
+    if(light){dot(x,y,r+1,"#081220");dot(x,y,r,c,v!=="unknown")}
+    else{ctx.save();ctx.translate(x,y);ctx.rotate(Math.PI/4);ctx.strokeStyle=c;ctx.lineWidth=1.4;
+      ctx.fillStyle=v==="unknown"?"#090e19":c;ctx.fillRect(-r,-r,2*r,2*r);ctx.strokeRect(-r,-r,2*r,2*r);ctx.restore()}
+    if(sel)label(x+11,y-12,tag,c);ctx.restore()
+ }
+ label(8,23,"↑  EGO",color.link);
+ const scal=zoom===64?5:10;stroke([[16,w-20],[16,w-16],[16+scal*m,w-16],[16+scal*m,w-20]],"#dde5f7",1.6);label(12,w-28,scal+" m","#dde5f7");
+ let msg=focus&&!targets.some(t=>t[2]===focus)?"Selected object outside view · Follow ID to center":!focus?"No control selected":"";set("mapMessage",msg);$("mapMessage").hidden=!msg;
+}
+function camera(f,current,cam,n){
+ const v=current?.views[cam],box=v?.box,uv=v?.uv,src=f.images?.[cam],card=div("div","cam","");
+ card.append(div("div","sub",cam==="front_wide"?"Front wide":"Front tele"));
+ const img=document.createElement("canvas");img.width=360;img.height=160;img.hidden=true;card.append(img);
+ const score=Number.isFinite(v?.score)?" · "+Math.round(v.score*100)+"%":"";
+ const text=div("strong","",v?pretty(v.label)+score:"No projection");text.style.color=lamp(v?.label||"unknown");
+ card.append(text,div("div","sub",v?clean(v.reason):"No image evidence"));
+ if(src&&uv){
+    img.hidden=false;
+    const cx=img.getContext("2d"),source=new Image();
+    cx.fillStyle="#070e1a";cx.fillRect(0,0,360,160);
+    source.onload=()=>{if(seq!==n)return;
+     const [x,y]=uv, [l,t,r,b]=box||[x-18,y-24,x+18,y+24];
+     const h=Math.max(46,(b-t)*1.8,(r-l)*1.1),k=160/h;
+     cx.drawImage(source,180-k*x,80-k*y,k*source.width,k*source.height);
+     if(box){cx.strokeStyle="#e0f0ffe6";cx.lineWidth=1.7;cx.strokeRect(180+(l-x)*k,80+(t-y)*k,(r-l)*k,(b-t)*k)}
+    };
+    source.onerror=()=>{img.hidden=true};source.src=src;
+ }
+ return card
+}
+function history(){
+ const strip=$('strip');strip.replaceChildren();const light=g.objects[focus]?.kind==="light";
+ set("stripTitle",!focus?"No selection":focus+" · "+(light?"Head":"Sign")+" history");
+ let known=false;
+ for(let f of clip.frames){
+   const item=f.observations[focus],v=item?.label||"unknown",el=document.createElement("span");
+   el.style.background=!item?"#23324b":item.map_check==="conflict"||item.reason==="camera_conflict"?color.conflict:v==="unknown"?"#596c86":lamp(v);
+   if(v!=="unknown")known=true;
+   el.title="+"+f.time_s.toFixed(1)+" s · "+pretty(v);strip.append(el);
+ }
+ $('jump').disabled=!known;
+}
+function renderDetails(){
+ const f=clip.frames[frame],record=f.observations[focus],obj=g.objects[focus],v=record?.label||"unknown",isLamp=obj?.kind==="light";
+ const links=obj?.lanes||[],tags=new Set();
+ set("tag",obj?focus+" · "+obj.map_id:"—");set("state",obj?pretty(v):"No matching control");
+ $("state").style.color=lamp(v);
+ set("why",record?clean(record.reason)+(record.streak?" · "+record.streak+" frames":""):obj?"outside projection":"");
+ set("kind",obj?(isLamp?"MAP · SIGNAL HEAD":"MAP · "+pretty(obj.category.replace(/^TRAFFIC_SIGN_/,""))):"");
+ $('cams').replaceChildren();++seq;
+ if(obj)for(let cam of ["front_wide","front_tele"])$('cams').append(camera(f,record,cam,seq));
+ const a=record?.candidate;
+ set("status",!obj?(Object.keys(g.objects).length?"Choose a different filter or clip.":"No mapped lights or signs in this clip. Unlinked wait lines remain visible."):!record?"No projected center in either camera. The map link is retained.":
+      (a.label==="unknown"?"No reliable view":("Candidate "+pretty(a.label)+" · "+clean(a.reason)))+
+      (record.map_check?" · Map comparison "+clean(record.map_check):v.includes(",")?" · Green arrows preserved separately":""));
+ const linked=links.filter(k=>g.lanes[k].wait.length);
+ set("nLinks",linked.length+" / "+links.length+" with wait links");
+ let old=$("lanes").scrollTop;
+ $("lanes").replaceChildren();
+ if(!links.length)$("lanes").append(div("p","sub",obj?"No verified lane association. No control assigned.":"No linked lanes to display."));
+ for(let id of links){
+   const path=g.lanes[id],st=f.lanes[id],btn=div("button","row"+(lane===id?" active":""),"");
+   const col=div("span","mono",id);col.append(div("small","",clean(path.direction.replace(/_TURN$/,"")).toLowerCase()));
+   let txt=st.signal==="none"?"—":pretty(st.signal);
+   const mid=div("span","",txt);mid.style.color=color[st.signal];
+   if(path.lights.length)mid.append(div("small","",path.lights.join(" · ")));
+   const wl=path.wait.map(k=>g.waiting[k].implicit===true?"Implicit":g.waiting[k].implicit===false?"Marked":"Unspecified");
+   const end=div("span","",wl.length>1?"Multiple":wl[0]||"No link");end.style.color=wl.length===1?color.link:wl.length?"#ff95bd":"#a6b2c6";
+   if(wl.length===1){
+      const status=f.waiting[path.wait[0]],hint=div("small","",status.sign_conflict?"Sign conflict":status.signal==="none"?path.rules.map(pretty).join(" · "):pretty(status.signal));
+      if(status.sign_conflict)hint.style.color=color.conflict;else if(status.signal!=="none")hint.style.color=color[status.signal];end.append(hint)
+   }
+   btn.append(col,mid,end);btn.onclick=()=>{lane=id===lane?null:id;render()};$("lanes").append(btn);
+   if(lane===null||id===lane)for(let tag of path.lights.concat(path.signs))tags.add(tag);
+ }
+ $("lanes").scrollTop=old;
+ $("related").replaceChildren();
+ for(let tag of tags){
+   if(tag===focus)continue;
+   const other=f.observations[tag]?.label||"unknown";
+   let btn=div("button","",tag+" · "+pretty(other));btn.style.color=lamp(other);btn.onclick=()=>choose(tag);
+   $("related").append(btn)
+ }
+ const info=lane?g.lanes[lane]:null;
+ const waitInfo=info?.wait.map(i=>{const line=f.waiting[i],h=g.waiting[i];return i+" · "+(h.ambiguous?"ambiguous association":line.signal==="none"?"no signal link":clean(line.signal))+
+    (h.rules.length?" · map "+h.rules.join(", "):"")+(line.seen.length?" · seen "+line.seen.join(", "):"")+(line.sign_conflict?" · sign conflict":"")});
+ set("detail",lane?"Lane "+lane+" · "+(waitInfo.length?"Wait "+waitInfo.join(" / "):"No verified wait line."):
+    links.length?"Select a lane to inspect its wait ID and other linked controls. Missing links stay unresolved.":"");
+}
+function render(){
+ const f=clip.frames[frame];
+ $('slider').value=frame;set("position","+"+f.time_s.toFixed(1)+" s   ·   "+(frame+1)+" / "+clip.frames.length);
+ set("stamp",f.stamp_ns+" ns");$("prev").disabled=frame===0;$("next").disabled=frame===clip.frames.length-1;
+ set("zoom",zoom+" m");set("center",locked?"Ego view":"Follow ID");$('center').disabled=!focus;
+ $('waits').disabled=$('cells').checked;set("mode",$('cells').checked?"BEV cells · 0.5 m":"Vector view · "+zoom+" m");
+ renderMap();renderDetails()
+}
+function stop(){clearInterval(timer);timer=null;set("play","Play")}
+function seek(n){frame=Math.max(0,Math.min(n,clip.frames.length-1));render()}
+function select(tag,init=false){
+ focus=tag||null;lane=null;$("control").value=tag||"";
+ $("lanes").scrollTop=0;
+ if(init){
+   const visible=clip.frames.flatMap((f,j)=>f.observations[focus]?.label&&f.observations[focus].label!=="unknown"?[j]:[]);
+   const projected=clip.frames.flatMap((f,j)=>f.observations[focus]?[j]:[]);
+   const choices=visible.length?visible:projected;
+   frame=choices[Math.floor(choices.length*.65)]??Math.floor(clip.frames.length*.5);
+   if(Number.isFinite(data.at))frame=clip.frames.reduce((k,f,i)=>Math.abs(f.time_s-data.at)<Math.abs(clip.frames[k].time_s-data.at)?i:k,0);
+ }
+ if(!focus)locked=false;
+ history();render()
+}
+function filter(preferred,init=false){
+ const k=$("type").value,box=$("control");box.replaceChildren();
+ for(let t of Object.keys(g.objects).sort((a,b)=>a.localeCompare(b,"en",{numeric:true}))){
+   const o=g.objects[t],light=o.kind==="light";
+   const ok=k==="all"||(k==="light"&&light)||(k==="sign"&&!light)||
+      (k==="reg"&&(o.kind==="stop"||o.category==="TRAFFIC_SIGN_REGULATORY_R1_YIELD"))||
+      (k==="missing"&&(!o.lanes.length||o.lanes.some(l=>!g.lanes[l].wait.length)))||
+      (k==="conflict"&&clip.frames.some(f=>f.observations[t]?.map_check==="conflict"||f.observations[t]?.reason==="camera_conflict"||
+        o.lanes.some(l=>f.lanes[l]?.signal==="conflict"||f.lanes[l]?.sign_conflict)));
+   if(ok)box.add(opt(t,t+" · "+(light?"Signal":pretty(o.category.replace(/^TRAFFIC_SIGN_/,"").replace(/^REGULATORY_R[^_]+_/,"")))))
+ }
+ const values=Array.from(box.options,x=>x.value);box.disabled=!values.length;
+ if(!values.length)box.add(opt("","No matches"));
+ const best=values.find(k=>clip.frames.some(f=>f.observations[k]&&f.observations[k].label!=="unknown"));
+ select(values.includes(preferred)?preferred:best||values[0],init);
+}
+function choose(t){$("type").value="all";filter(t)}
+function load(n){
+ stop();clip=data.clips[n];g=clip.graph;frame=0;locked=false;$("clip").value=n;$("type").value="all";
+ set("scene",clip.scene_id);set("split",clip.bev_split);$("slider").max=clip.frames.length-1;
+ $("actors").disabled=!clip.context;$("actors").checked=!!clip.context;$("play").disabled=clip.frames.length<2;
+ const count=$("counts");count.replaceChildren();
+ for(let [k,title] of [["light","Signal"],["stop","STOP"],["yield","YIELD"]]){
+   let c=clip.coverage[k];const item=div("div","metric","");
+   item.append(div("b","",c.lanes?c.with_wait+" / "+c.lanes:"—"),div("span","",title+" lanes with wait"));count.append(item)
+ }
+ const msg=data.demo?"Synthetic geometry, observations and actors for interface testing. ":clip.context?"":"Linked lanes only. Supply --raw for road and actor context. ";
+ set("explain",msg+"Red, yellow and green wait lines require one wait link per lane and agreement across all linked heads. Colors represent evidence, never permission. Hollow markers have no confirmed observation.");
+ filter(data.focus,true)
+}
+function play(){
+ if(timer){stop();return}
+ if(frame===clip.frames.length-1)seek(0);
+ set("play","Pause");timer=setInterval(()=>{if(frame+1>=clip.frames.length)stop();else seek(frame+1)},100)
+}
+$("demo").hidden=!data.demo;
+data.clips.forEach((v,i)=>$("clip").add(opt(i,v.clip_id)));
+$("clip").onchange=e=>load(Number(e.target.value));$("type").onchange=()=>filter(focus);$("control").onchange=e=>select(e.target.value);
+$("play").onclick=play;$("slider").oninput=e=>{stop();seek(+e.target.value)};
+$("prev").onclick=()=>{stop();seek(frame-1)};$("next").onclick=()=>{stop();seek(frame+1)};
+$("strip").onclick=e=>{let r=$("strip").getBoundingClientRect();stop();seek(Math.floor((e.clientX-r.left)/r.width*clip.frames.length))};
+$("jump").onclick=()=>{stop();for(let i=1;i<=clip.frames.length;i++){let n=(frame+i)%clip.frames.length,ob=clip.frames[n].observations[focus];if(ob&&ob.label!=="unknown"){seek(n);break}}};
+$("zoom").onclick=()=>{zoom=zoom===128?64:zoom===64?192:128;render()};
+$("center").onclick=()=>{locked=!locked;render()};
+for(let id of ["waits","signs","cells","actors"])$(id).onchange=render;
+canvas.onclick=e=>{
+ const r=canvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+ let best=null,dist=13;for(let [a,b,t] of targets){const d=Math.hypot(x-a,y-b);if(d<=dist){dist=d;best=t}}
+ if(best)choose(best);
+};
+window.addEventListener("keydown",e=>{if(["INPUT","SELECT","BUTTON"].includes(e.target.tagName))return;
+ if(["ArrowLeft","ArrowRight"," "].includes(e.key)){e.preventDefault();if(e.key===" ")play();else{stop();seek(frame+(e.key==="ArrowLeft"?-1:1))}}});
+window.addEventListener("resize",renderMap);
+load(0);
+</script>
+</body>
+</html>

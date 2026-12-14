@@ -384,7 +384,138 @@ bash auto_annotation/run lights "$HOME/data/bev_NuRec_v3_step6a" \
 - 同一灯头连续两帧相隔 100 ms 且结果相同才确认。断帧、冲突或未知会重置确认，首帧和切换后的第一帧保留待定状态。只使用当前与历史信息。`--min-pixels`、`--padding`、`--threshold`、`--confirm` 均可调整。这些是试采参数，尚未按本数据集标定。
 - 保留红灯与绿色方向箭头同时点亮的组合。单灯的观测和地图的车道关联不足以确认车道通行权，遮挡和灯头朝向也没有自动核验。单独的 lights 命令不做交通标志检测。结果单独保存以供抽查，暂不写入 JEPA 训练张量。
 
-### 全量采集及恢复
+### Step 6C · 信号灯、交通标志和等待线的 BEV 复核
+
+读取已有的 Step 6A 关联表和 Step 6B 联合识别结果。运行时无需启动 ROS、Docker 或 GPU，无需重新下载权重。使用已配置的 `auto_annotation` 环境即可。
+
+```bash
+bash auto_annotation/run fusion \
+  "$HOME/data/bev_NuRec_v3_step6a" \
+  "$HOME/data/bev_NuRec_v3_step6b" \
+  "$HOME/data/bev_NuRec_v3_step6c" \
+  --raw "$HOME/data/data_NuRec_v3" \
+  --latest --clip test_clip_002 --focus L31 --at 13
+```
+
+- `--latest` 按 `summary.json` 的修改时间选择包含目标 clip 的最新联合 `controls-*` 报告，再按校验值找回它实际使用的 `signals-*`。复现实验时可以给前两个参数指定确切目录并去掉 `--latest`。仅灯色的 `lights-*` 缺少标志记录，请先运行 Step 6B 的 `controls`。去掉 `--clip` 处理选定报告的所有片段，建议先小批量复核。
+- `--raw` 可选。补充道路轮廓、同帧仿真交通参与者和本机相机裁剪。网页通过相对路径访问原始 JPEG，移动报告或录制目录后可能看不到图片。去掉该参数只需要两份报告，仍会生成相同的控制栅格。缺失的相机图像不影响读取已经确认的识别结果。
+- `--focus` 和 `--at` 只影响页面初始显示。示例从距离片段起点 13 秒最近的已处理帧查看 L31。所有时间戳都按纳秒精确对齐。每次生成新的 `fusion-*` 目录。遇到身份、投影、帧序、时间戳或时序确认不匹配会停止，先前的报告不受影响。
+
+#### 英文复核页面
+
+打开终端 `Open` 后面的本地链接。用时间轴、左右方向键或播放按钮逐帧观察。选中地图上的灯头或标志，查看双相机证据、灯头历史和关联车道。点击某条车道可查看等待线 ID 和关联的其他灯头。地图范围可切换，`Follow ID` 居中选中设施。`BEV cells` 显示导出栅格的着色预览，底图和车辆仍为矢量。颜色发生重叠时，页面优先显示冲突和重叠标志。数据保留独立的二值通道。
+
+| 复核项 | 解读 |
+| --- | --- |
+| `Signal evidence` | 仅使用当前帧及更早的观测。车道或等待线所关联的全部灯头均有确认结果，且同为一种单色圆灯时才赋予红、黄或绿。单灯绿色不代表可通行。 |
+| `Partial / Compound / Conflict / Unknown` | 依次代表仅部分灯头可用、含方向箭头等组合灯、相机或灯头间冲突、无可靠颜色。组合灯的各个灯泡在 `observations` 的 `elements` 中分开保存。 |
+| `Marked / Implicit / No link` | 显式等待线、隐式等待线、无已核验的等待线关联。等待线的标记属性与关系来源分别保存。地图只记录 `unknown` 时保留未指定属性。 |
+| `Map coverage` | 分子为具有等待线关联的车道数，分母为关联该类设施的全部车道数，统计整个地图。该比例不反映识别准确率。 |
+| `STOP / YIELD` | 地图先验、视觉确认和冲突分别保存。预告标志和停车标志保持区分。地图里没有关联或视觉无法唯一匹配的目标不会自动分配给最近的车道。 |
+
+#### 数据接口
+
+- `summary.json` 保存报告摘要、来源校验值、通道顺序、关联覆盖及状态计数。状态计数包括视窗外的地图关联。每个片段另有以下三份文件。
+- `control_graph.json` 保存设施、车道和等待线的地图坐标与双向索引。仅使用 6A 已解析的设施到车道和车道到等待线关系。一条车道有多个等待线候选时，保留全部候选并屏蔽受影响线上的颜色。没有等待线时仍保留车道级证据。未匹配的相机检测可回到 6B 的 `signs.jsonl` 查看。
+- `control_frames.jsonl` 每帧一行，包含场景身份、录制 UUID、原始帧序号、纳秒时间戳、位姿、逐设施观测和车道与等待线证据。没有投影的设施不产生视觉观测。使用 `scene_id + recording_uuid + stamp_ns` 配对。地图 ID 均保留类型，L/S 编号只在本片段内有效。
+- `wait_bev.npz` 是复核用的等待线图层。每一帧以当前 `base_link` 为原点，车头向上，左正，256 × 256，0.5 m/格。只使用 6A 平面几何，未做高架桥分层或可见性校验。多条线落在同一格时清除该格的单色结果。未标区域不能当成可通行。跨时刻堆叠前需统一到同一个锚点坐标系。该文件不定义最终训练张量或车道通行权。
+
+```python
+import numpy as np
+
+with np.load(path_to_wait_bev_npz, allow_pickle=False) as data:
+    frame = 0  # Row number in the report
+    masks = np.unpackbits(data["packed"][frame], axis=-1, bitorder="little")
+    layer = dict(zip(data["channels"].tolist(), masks, strict=True))
+    valid = layer["signal_complete"].astype(bool)
+    print(data["index"][frame], data["stamp_ns"][frame], int(valid.sum()))
+```
+
+`signal_complete` 是可信度规则全部通过的单色观测掩码。`linked_light` 表示具有灯头关联的等待线，`signal_invalid` 表示有灯头关联但无法给出可靠单色的格子。`map_stop`、`map_yield` 和 `seen_stop`、`seen_yield` 分别表示地图与视觉证据，需同时检查 `sign_conflict`、`overlap` 和 `ambiguous_wait`。这些是试采复核规则，后续需根据跨场景抽查决定是否纳入训练。
+
+### Step 6D · 六路原始数据与逐帧标注
+
+使用同一个专用数据目录完成试采、全量采集和离线标注。每个阶段单独启动。以下示例把原始数据和标注保存在机械硬盘，单个 USDZ 临时文件和 Wizard 工作目录沿用仓库的 `runs/`。所有路径都可以按电脑的实际情况改写。示例中的 `dataset` 仅为当前终端的参数简写，无需修改 shell 启动文件。
+
+#### Phase A · 25 个场景的完整试跑
+
+在仓库根目录启动。先退出手工运行的 `ros_sim`、planner、driver、bridge 和 recorder。使用之前已经跑通的 ROS 2、Docker、NuRec 下载权限以及 Step 6B 两个 ONNX 模型。首次配置离线环境时执行一次 `bash auto_annotation/run setup`。已完成 Step 6C 时可跳过这一步。
+
+```bash
+dataset="/media/wly/Data/JEPA_NuRec_v3"
+bash auto_annotation/run batch pilot "$dataset" --count 25 --require-mount /media/wly/Data
+```
+
+- 这条命令先检查挂载点和两个模型，自动启动 GT 跟踪、外部 driver、六路 recorder 和 AlpaSim。采集部分使用 `--bev-v2`，按原有规则从当前 rollout 的 ASL 补回同时间戳的缺失画面。录完后释放仿真进程，逐个处理已成功的场景，最后给出报告并退出。无需启动 RViz 或 Edge。
+- `--require-mount` 要求指定磁盘已挂载且数据目录位于其下，防止硬盘缺席时写满系统盘。换电脑可更改这两个路径。在普通系统盘子目录使用时可以省略挂载参数。请留出仓库 `runs/` 临时空间。采集和标注默认保留 8 GiB 可用空间。
+- 可选的 `bash auto_annotation/run batch plan "$dataset" --count 25 --require-mount /media/wly/Data` 只写试采清单，不启动仿真。第一次运行可以选择 20 至 30 个。以后省略数量会自动复用。改数量需要另选数据目录。使用新目录时，旧的两个试采 clip 完整保留在原处，本批会独立重录这两个场景。
+- `plans/pilot.json` 从 V2 固定划分按发布版本与集合分层选取。每组保留最小场景 ID，余下按固定哈希顺序补足。25 个场景覆盖 26.04 的 15 个和 26.01 的 10 个，包含 train 20、validation 3、test 2。该清单用于验证数据流程，不能代表完整的驾驶难度分布。不得依据测试集模型表现修改划分。
+- `raw/capture_control/candidates.csv` 锁定采集时的资源清单。录制顺序沿用原始目录索引，场景以 `scene_id`、资源 UUID、版本核对，不按目录序号划分集合。缺少指定资源时会报告错误，不跨版本替换。
+- Ctrl+C 可中断。重复原命令后，已完成的场景按身份跳过采集。已发布的标注需通过原始数据指纹、标注版本、输出校验值和逐帧对齐检查才能复用。连续 3 次采集失败时采集端会提前停止。已完成的片段仍可处理，整批显示 `INCOMPLETE`。若时间戳覆盖不足，可以加 `--pace 0.5` 重试。离线识别使用 CPU，可设置 `--threads 4`。
+
+#### 试采验收
+
+```bash
+xdg-open "/media/wly/Data/JEPA_NuRec_v3/reports/pilot/index.html"
+```
+
+| 结果 | 检查方法 |
+| --- | --- |
+| `reports/pilot/index.html` | 英文汇总。按场景 ID 筛选，打开每个 clip 的 BEV、Lights、Signs、Map。展开查看本批耗时、字节数、磁盘余量和全量粗估。 |
+| `reports/pilot/audit.zip` | 只打包本轮 `summary.json` 和 `clips.csv`，便于发送诊断。包含场景 ID、录制 UUID、校验值和错误摘要，错误可能含本机路径。旧的压缩报告保存在同目录 `history/`。 |
+| `reports/pilot/progress.json` | 当前阶段与处理进度。采集状态可查看 `raw/reports/jepa_capture.csv`、`raw/reports/logs/` 和终端输出。逐片段异常另存于报告目录的 `errors.log`。 |
+| `PASS` | 25 个目标场景均通过采集及标注完整性检查。六路与 ego、actors 按 100 ms 网格精确取交集，每片段至少 150 帧、覆盖率至少 95%、最长连续段至少 74 帧。标注帧数、时间戳和身份与该交集一致。 |
+| `INCOMPLETE` | 查看 `errors` 和 `failures`。区分缺少录制、数据审核失败、标注失败和未执行。原始 `.tmp` 和未发布的临时标注目录不会计入完成数。 |
+| 需人工检查 | 确认率不能代替准确率。抽查绿灯、红灯、灯色变化、近处与远处标志以及没有设施的路段。核对车道、等待线、目标框和时间轴。查看 `review_notes` 与 `review_flags`，整批缺少有效视觉证据时先排查。 |
+
+在不启动仿真、不重新推理的情况下，可独立复核当前试采。该命令读取原始图像及标注，并另写 `reports/verify/`。
+
+```bash
+bash auto_annotation/run batch verify "/media/wly/Data/JEPA_NuRec_v3" --require-mount /media/wly/Data
+```
+
+默认不会覆盖无法复用的标注。先核对对应的原始数据和 `errors.log`。若确认需要重新生成受影响的标注，给原来的 `pilot` 或 `annotate` 命令追加 `--rebuild-invalid`。新标注在同一磁盘上构建并验证后，旧标注移入 `archive/`。原始数据损坏需要单独排查。程序不会删除旧录制、清理其他 Docker 项目或改动 Git 提交。
+
+#### Phase B 和 Phase C · 完成试采验收后单独运行
+
+Phase B 负责采集和原始数据检查。按 `plans/all.json` 处理固定划分中的 2,202 个场景，包含 1,761 个训练、220 个验证和 221 个测试场景。试采 25 个全部完成时，剩余 2,177 个。采集完成后先看 `reports/collect/index.html`。
+
+```bash
+bash auto_annotation/run batch collect "/media/wly/Data/JEPA_NuRec_v3" --require-mount /media/wly/Data
+```
+
+Phase C 只离线标注。已验证的试采标注可复用。若有缺少的录制，仍会处理可用部分并显示缺口。完成后查看 `reports/annotate/index.html`。需要复核全量数据时用第二条命令，报告位于 `reports/verify-full/`。
+
+```bash
+bash auto_annotation/run batch annotate "/media/wly/Data/JEPA_NuRec_v3" --require-mount /media/wly/Data
+bash auto_annotation/run batch verify "/media/wly/Data/JEPA_NuRec_v3" --full --require-mount /media/wly/Data
+```
+
+#### 每个场景的文件与语义
+
+| 数据目录下的相对位置 | 内容 |
+| --- | --- |
+| `raw/test_clip_NNN/` | 六路图像和标定、原始状态、地图、身份、采集检查以及精确对齐的 `frames.jsonl`。保留所有原始状态，包括缺少某路图像时的状态。 |
+| `annotations/test_clip_NNN/scene_frames.jsonl` | 逐帧原始图像相对路径、ego 与 actors 行号、地图坐标系的自车位姿、交通参与者轨迹 ID、类别、姿态、尺寸与静态标记。框字段顺序见 `scene.json`。 |
+| `scene_bev.npz` | 逐帧局部 BEV。道路、车道边界、车道中心、路缘、等待线、方向有效性、护栏和高路缘等掩码，以及按四类划分的仿真参与者占用。另存浮点 `lane_direction` 两通道余弦与正弦。 |
+| `signals/` 和 `controls/` | 完整时间轴的 6A 投影与设施关联、6B 灯色和标志识别原始证据、置信度与确认状态。仅使用前广角和前长焦识别设施，六路原图都保留。 |
+| `fusion/` | 6C 设施图、逐帧车道与等待线证据和 `wait_bev.npz`。保留 unknown、冲突、多灯及歧义标记。 |
+| `complete.json` | 录制身份、输入指纹、模型和代码版本、输出指纹、时间与质量统计。只在单个片段完整写出并复核后发布。 |
+
+`scene_bev.npz` 与 `wait_bev.npz` 的掩码均按 `np.unpackbits(data["packed"][i], axis=-1, bitorder="little")` 读取，名称见各自的 `channels`。每一帧使用当前自车坐标系，车头向上、左侧为正，256 × 256、0.5 米每格。按 `scene_id + recording_uuid + stamp_ns` 关联。跨时刻计算前需对齐到同一参考系。地图未知区域保持未知，仿真参与者真值包含可能被遮挡的目标，视觉灯色和标志属于模型观测。数据未固定历史窗口、预测时长、采样间隔或 JEPA 输入与训练目标。
+
+试采保留四种交互页面，新增全量标注只保留数据。需要复核全量中某个片段时可从已有 6A 与 6B 结果重新生成 6C 页面。整体移动数据时保留相对目录结构。
+
+```bash
+dataset="/media/wly/Data/JEPA_NuRec_v3"
+clip="test_clip_026"
+bash auto_annotation/run fusion "$dataset/annotations/$clip/signals" "$dataset/annotations/$clip/controls" \
+  "$dataset/reviews" --raw "$dataset/raw" --clip "$clip"
+```
+
+### 旧版采集及恢复
+
+以下命令适用于旧版目录与训练窗口导出。新的 V2 数据请使用上方 Step 6D 入口。
 
 ```bash
 bash ros2_ws/scripts/jepa collect "$HOME/data/data_NuRec_v3"
