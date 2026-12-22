@@ -1,0 +1,7 @@
+manifests/*.csv -text
+config/*.json text eol=lf
+*.py text eol=lf
+*.sh text eol=lf
+*.patch -text
+# Unified diffs encode empty context lines as a single space. Keep the pinned patch byte-exact.
+native-hooks.patch whitespace=-blank-at-eol

@@ -1,5 +1,19 @@
 # AlpaSim ROS 2 Bridge
 
+## 驾驶规划研究目录
+
+项目使用独立的官方 AlpaSim 工程运行闭环。Bridge 仓库管理研究代码和可复现配置。学校从 [A 组快速开始](step_A/README.md) 拉取代码、准备固定版官方仓库和验收两版开发样本。运行 A 组不需要启动 ROS 2。正式实验统一使用 Blackwell 6000 服务器。B–E 当前为预留目录。
+
+| 目录 | 内容 |
+|---|---|
+| [step_A](step_A/README.md) | 官方 Alpamayo2-Edge 基线、采集、统一评价和复现工具 |
+| [step_B](step_B/README.md) | 当前及历史 BEV 轨迹选择 |
+| [step_C](step_C/README.md) | 真实未来 BEV 轨迹选择 |
+| [step_D](step_D/README.md) | 在 B 选择的路径上优化速度 |
+| [step_E](step_E/README.md) | 在 C 选择的路径上优化速度 |
+
+## ROS 2 Bridge
+
 在同一个仓库中运行 AlpaSim、ROS 2 bridge 和 NVIDIA Alpamayo 2 Edge。AlpaSim 提供六路相机和仿真状态，ROS planner 用相机、历史自车位姿和导航文本生成轨迹，外部 driver 把选中的轨迹交给仿真控制器。RViz2 用于查看相机、地图、车辆和轨迹。
 
 ## 新机器首次运行

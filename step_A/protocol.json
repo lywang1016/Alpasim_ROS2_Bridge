@@ -1,0 +1,12 @@
+{
+  "id":"A-single-scene-0.1",
+  "locked_for_batch":false,
+  "hard_brake_mps2":4.0,
+  "stop_mps":0.2,
+  "ttc_cap_s":5.0,
+  "low_ttc_s":1.5,
+  "min_reference_m":1.0,
+  "limits":{"a_lon_mps2":[-9.0,6.0],"a_lat_mps2":[-6.0,6.0],"curvature_inv_m":[-0.35,0.35]},
+  "comfort_bounds":{},
+  "note":"Engineering diagnostics only. Review thresholds, derivative convention and observation windows before locking."
+}

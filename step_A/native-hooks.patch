@@ -1,0 +1,175 @@
+--- a/src/driver/src/alpasim_driver/models/base.py
++++ b/src/driver/src/alpasim_driver/models/base.py
+@@ -66,6 +66,7 @@
+     # Latest turn-by-turn instruction submitted for this session.  None until
+     # the first one arrives, and for scenarios that run without navigation.
+     navigation: Any | None  # NavigationInstruction
++    inference_count: int = 0
+ 
+ 
+ @dataclass
+--- a/src/driver/src/alpasim_driver/main.py
++++ b/src/driver/src/alpasim_driver/main.py
+@@ -8,6 +8,7 @@
+ import bisect
+ import functools
+ import logging
++from a_pilot.capture import time_driver_call
+ import os
+ import pickle
+ import queue
+@@ -741,6 +742,7 @@
+                     acceleration=acceleration,
+                     ego_pose_history=job.session.poses,
+                     inference_seed=inference_seed,
++                    inference_count=job.session.inference_count - 1,
+                     previous_plan=job.session.last_selected_plan,
+                     route=job.session.route,
+                     navigation=job.session.navigation,
+@@ -962,6 +964,7 @@
+         return session.all_cameras_ready()
+ 
+     @log_call
++    @time_driver_call
+     def drive(
+         self, request: DriveRequest, context: grpc.ServicerContext
+     ) -> DriveResponse:
+--- a/src/driver/src/alpasim_driver/models/alpamayo2_edge_model.py
++++ b/src/driver/src/alpasim_driver/models/alpamayo2_edge_model.py
+@@ -6,6 +6,9 @@
+ from __future__ import annotations
+ 
+ import math
++import time
++from a_pilot.capture import input_diagnostics
++from a_pilot.capture import ModelTimer, model_loaded, save_prediction
+ from bisect import bisect_right
+ from typing import Any
+ 
+@@ -105,6 +108,7 @@
+             dtype="bfloat16",
+             attn_implementation="sdpa",
+         )
++        model_loaded(self._model, self._device)
+         if not math.isclose(
+             self._model.expert.action_space.dt, 0.1, rel_tol=1e-5, abs_tol=1e-6
+         ):
+@@ -205,7 +209,9 @@
+         if not prediction_input.ego_pose_history:
+             raise ModelInputValidationError("Edge requires ego pose history")
+         t0_us = int(prediction_input.ego_pose_history[-1].timestamp_us)
++        prep_start = time.perf_counter_ns()
+         prepared = self._prepare_sample(prediction_input, t0_us)
++        prepared_ns = time.perf_counter_ns()
+         if self._deterministic:
+             torch.manual_seed(prediction_input.inference_seed)
+             if torch.cuda.is_available():
+@@ -213,10 +219,13 @@
+         inputs = self._helper.prepare_model_inputs(
+             prepared["sample"], self._model.config, self._model.tokenizer
+         )
++        processed_ns = time.perf_counter_ns()
+         inputs = self._helper.to_device(inputs, device=self._device)
++        moved_ns = time.perf_counter_ns()
+         with (
+             torch.inference_mode(),
+             torch.autocast(self._device.type, dtype=self.DTYPE),
++            ModelTimer(device=self._device) as tm,
+         ):
+             xyz, rotations, _, extra = self._model.sample_trajectories_from_data(
+                 inputs,
+@@ -226,6 +235,7 @@
+                 diffusion_kwargs={"inference_step": 10},
+                 return_extra=True,
+             )
++        dtypes = [str(xyz.dtype), str(rotations.dtype)]
+         positions = xyz[0, 0].float().cpu().numpy()
+         rotations = rotations[0, 0].float().cpu().numpy()
+         timestamps = (
+@@ -239,6 +249,20 @@
+             strategy=self._strategy,
+             max_num_distance_points=self._selection.max_num_distance_points,
+             skip_first_n_distance_points=self._selection.skip_first_n_distance_points,
++        )
++        input_diagnostics(t0_us, prepared["sample"], prep_start, prepared_ns,
++                          processed_ns, moved_ns, tm.t0, tm.end, time.perf_counter_ns())
++        cameras = {idx: name for name, idx in CAMERA_NAME_TO_INDEX.items()}
++        previous = prediction_input.previous_plan
++        save_prediction(
++            t0_us, positions, rotations, selected,
++            prepared["sample"]["absolute_timestamps"].tolist(),
++            [cameras[int(i)] for i in prepared["sample"]["camera_indices"]],
++            tm, inference_count=prediction_input.inference_count,
++            seed=int(prediction_input.inference_seed),
++            previous_id=int(previous.timestamps_us[0]) - 100_000 if previous is not None else None,
++            previous=previous, fallback=False, deterministic=self._deterministic,
++            original_dtypes=dtypes,
+         )
+         return ModelPrediction(
+             candidate_positions=positions,
+--- a/src/runtime/alpasim_runtime/services/driver_service.py
++++ b/src/runtime/alpasim_runtime/services/driver_service.py
+@@ -6,6 +6,7 @@
+ from __future__ import annotations
+ 
+ import logging
++from a_pilot.capture import step_clock
+ import random
+ from typing import Type
+ 
+@@ -333,9 +334,11 @@
+                 trajectory=trajectory_to_grpc(trajectory),
+             )
+         else:
+-            response = await profiled_rpc_call(
+-                "drive", "driver", self.stub.drive, request
+-            )
++            with step_clock(time_now_us, "driver_rpc") as status:
++                response = await profiled_rpc_call(
++                    "drive", "driver", self.stub.drive, request
++                )
++                status["fallback"] = not response.trajectory.poses
+ 
+         await session_info.broadcaster.broadcast(LogEntry(driver_return=response))
+ 
+--- a/src/runtime/alpasim_runtime/services/controller_service.py
++++ b/src/runtime/alpasim_runtime/services/controller_service.py
+@@ -6,6 +6,7 @@
+ from __future__ import annotations
+ 
+ import logging
++from a_pilot.capture import step_clock
+ from dataclasses import dataclass
+ from typing import Type
+ 
+@@ -262,12 +263,14 @@
+ 
+         await session_info.broadcaster.broadcast(LogEntry(controller_request=request))
+ 
+-        response = await profiled_rpc_call(
+-            "run_controller_and_vehicle",
+-            "controller",
+-            self.stub.run_controller_and_vehicle,
+-            request,
+-        )
++        with step_clock(now_us, "controller_rpc") as status:
++            response = await profiled_rpc_call(
++                "run_controller_and_vehicle",
++                "controller",
++                self.stub.run_controller_and_vehicle,
++                request,
++            )
++            status["fallback"] = bool(response.solver_stats.failed_solve_count)
+ 
+         await session_info.broadcaster.broadcast(LogEntry(controller_return=response))
+ 
+--- a/src/runtime/alpasim_runtime/simulate/__main__.py
++++ b/src/runtime/alpasim_runtime/simulate/__main__.py
+@@ -188,6 +188,7 @@
+ 
+         rollout_spec = runtime_pb2.RolloutSpec(
+             nr_rollouts=n_rollouts_to_dispatch,
++            random_seed=int(os.environ["A_SESSION_SEED"]),
+             scene=scene_to_proto(scene),
+         )
+         rollout_specs.append(rollout_spec)

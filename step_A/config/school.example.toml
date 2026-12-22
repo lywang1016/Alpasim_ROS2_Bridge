@@ -1,0 +1,14 @@
+# Copy to a new file at config/school.local.toml. Use absolute paths to existing directories.
+# Leave machine credentials in the normal HF / registry credential stores.
+[host]
+native = ""        # Sibling checkout of alpasim_official_edge
+hf_home = ""       # Machine-local Hugging Face cache root
+gpu = ""           # Device ID or GPU UUID, confirm with nvidia-smi
+
+[storage]
+mount = ""         # Existing data mount for the server or NAS, never /
+usdz = ""          # Persistent USDZ cache under mount
+archive = ""       # Persistent results under mount, separate from usdz
+source = ""        # Exact mount SOURCE from mountinfo
+quota = ""         # user (quota -w -p -v) or statvfs (confirm effective allowance first)
+min_free_gib = 32  # Local stop threshold, set per volume and actual measured needs

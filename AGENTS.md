@@ -63,3 +63,17 @@ When asked to access any of the following services, check if you have access to 
 
 - Linar
 - Gitlab (especially relevant for MRs)
+
+## 驾驶规划研究目录
+
+项目使用独立的官方 AlpaSim 工程运行闭环。Bridge 仓库管理研究代码和可复现配置。新机器从 [A 组使用说明](step_A/README.md) 开始。正式实验统一使用 Blackwell 6000 服务器。B–E 当前为预留目录。
+
+| 目录 | 内容 |
+|---|---|
+| [step_A](step_A/README.md) | 官方 Alpamayo2-Edge 基线、采集、统一评价和复现工具 |
+| [step_B](step_B/README.md) | 当前及历史 BEV 轨迹选择 |
+| [step_C](step_C/README.md) | 真实未来 BEV 轨迹选择 |
+| [step_D](step_D/README.md) | 在 B 选择的路径上优化速度 |
+| [step_E](step_E/README.md) | 在 C 选择的路径上优化速度 |
+
+今后涉及某一组的源码、配置、实验脚本、测试和说明都放在该组目录，修改入口时同步更新该组 README。跨组变更分别归入受影响的目录，共用逻辑通过有版本记录的公共接口复用。不得为某个分支调整已冻结的 A 基线或改写原始结果。更新实验协议时保留旧指纹和可复现方式。各机器的路径与凭据留在本机，资源和运行记录放在仓库之外。
