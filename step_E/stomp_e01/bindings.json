@@ -1,0 +1,17 @@
+{
+  "maps": {
+    "S1c": "d5bb7b731a2f80bb16b4bef3c5cfbcb1260c1e1f8f7295e1e2c85ee81ce4adc8",
+    "S2": "c90fb8f8e81ba1672fb0ea2ffc6a330cf1d6dec236bf1786e778b5c629694b1e",
+    "S3": "d8707b7a5682e04e55b906de35b3d7357a4b2150e43e02ce0f5d6c48e5ba7aa9",
+    "S4": "bf8e749bba180a1130ab31c1dac2d82a607a501828d3d4d0170e8d058fa9692c",
+    "S5": "b2b1e828390780acfff4705ab758882399562e00392ab05f1f8760b4935653a9",
+    "R1": "112c4738bc8a28ab40e860bde3a0f1ebc7676900390a6310fe359626ac5327c9"
+  },
+  "files": {
+    "choices.csv": "e9c2d8b8819eb5a973027a2f206b701743b8de541ceaf6f8f4c10a0fcffdd3be",
+    "clocks.csv": "356a5ff7bbedaa0f7feed2c76ecd8d6c6209002e1ea0ead1e52abb90ab21c7de",
+    "observations.csv": "b5e4cfa22aedbbc49aa0df60bf125d5ff300da7cb3e3bc512346766779f5610c",
+    "controls.csv": "9bb85bd6ad46a5841e50c298a7307662890415b8f37d56c899443c3a791fb624",
+    "attempts.csv": "4443dfc6f9302ad274113f4d8dc1bc1758eb72819576f0ef92b0105ca9db5b9b"
+  }
+}

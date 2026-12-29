@@ -1,0 +1,53 @@
+{
+  "chosen": "r8",
+  "config_id": "e0c144182eed3e95",
+  "config": {
+    "iterations": 8,
+    "near": 1.25,
+    "protect": true,
+    "repair": true,
+    "rollouts": 16,
+    "start": 0.42,
+    "end": 0.075,
+    "h": 10.0,
+    "local": 0.35,
+    "version": "R2.7"
+  },
+  "basis": "cubic, 8 free offsets",
+  "max_k": 0.35,
+  "max_d": 1.5,
+  "grid": 0.25,
+  "margin": 0.5,
+  "repair_spans": [
+    1.25,
+    1.375,
+    1.5
+  ],
+  "restart": [
+    0.12,
+    0.045
+  ],
+  "guard": "direct/adaptive, one contact interval only",
+  "recovery_slope": 0.2,
+  "recovery_penalty_m": 0.25,
+  "weights": [
+    8,
+    4,
+    1,
+    1,
+    0.1,
+    0.2
+  ],
+  "replicates": [
+    0,
+    1,
+    2,
+    3,
+    4
+  ],
+  "static_plateau": [
+    1.2,
+    1.4,
+    1.5
+  ]
+}

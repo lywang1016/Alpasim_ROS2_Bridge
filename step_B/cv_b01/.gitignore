@@ -1,0 +1,4 @@
+# External A01R fixed-input ledgers used by B01 replay tests.
+/a01r/choices.csv
+/a01r/clocks.csv
+/a01r/tracks.csv
