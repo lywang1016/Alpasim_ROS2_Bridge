@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"/..
+export TZ=UTC
 export PYTHONPATH="$PWD/experiments:$PWD/step_A:$PWD"
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 GIT_OPTIONAL_LOCKS=0
 if [[ -n "${https_proxy:-}${HTTPS_PROXY:-}" ]]; then unset all_proxy ALL_PROXY; fi

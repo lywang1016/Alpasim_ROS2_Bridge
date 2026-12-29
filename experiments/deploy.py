@@ -163,6 +163,39 @@ def insert(repo, job, proof, services, rel, changes):
 
 RUNTIME = "src/runtime/alpasim_runtime/"
 SYSTEM = "src/controller/alpasim_controller/system.py"
+DASHBOARD = "src/utils/alpasim_utils/telemetry/alpasim-runtime-dashboard.json"
+
+
+def summary_dashboard(repo, dest):
+    """Resolve the two Grafana All filters absent from the headless summary renderer."""
+    source = repo / DASHBOARD
+    sha = digest(source)
+    require(
+        sha == "9a9b3f009bbf39317ad67b32686d354c62894bf2f2983595a681c4354d53aa16",
+        "dashboard drift",
+    )
+    document = readj(source)
+    defaults = {
+        r["name"]: r["allValue"]
+        for r in document["templating"]["list"]
+        if r["includeAll"]
+    }
+    active = False
+    resolved = 0
+    for panel in document["panels"]:
+        if panel["type"] == "row":
+            active = panel["title"] == "Metrics plot summary"
+        elif active:
+            for target in panel["targets"]:
+                for name in ("worker_id", "method"):
+                    token = f'{name}=~"${name}"'
+                    if token in target["expr"]:
+                        require(defaults[name] == ".*", "unexpected default")
+                        target["expr"] = target["expr"].replace(token, f'{name}=~".*"')
+                        resolved += 1
+    require(resolved == 2, "summary filter drift")
+    savej(dest, document)
+    return dict(source=sha, mounted=digest(dest))
 
 
 def overlay(job, settings, mode, clock, group, repo, stage):
@@ -172,6 +205,9 @@ def overlay(job, settings, mode, clock, group, repo, stage):
     path = job / "setup/compose-a.yaml"
     cfg = native_run.load(path)
     services = cfg["services"]
+    dashboard = job / "setup/runtime-dashboard.json"
+    settings["dashboard"] = summary_dashboard(repo, dashboard)
+    services["runtime-0"]["volumes"].append(f"{dashboard}:/repo/{DASHBOARD}:ro")
     if mode == "A":
         insert(
             repo,

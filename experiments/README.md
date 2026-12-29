@@ -4,6 +4,10 @@
 
 ## 入口和来源
 
+两个 shell 入口统一使用 UTC。Wizard 记录的无时区 run_time 和容器 Prometheus 查询起点必须用同一时区。仿真时钟仍来自原始记录，性能计时仍用单调时钟。
+
+官方无界面绘图器只展开运行名、UUID 和时间窗口。部署时在独立仪表板副本的汇总查询中将 worker_id、method 展开为官方 All 默认值，作为只读显示资源挂入 runtime。逐场 telemetry_plot 保留来源和实际 PNG 或错误文件状态。原生控制、采集、评价和驾驶统计均独立于该图。
+
 - `run_full.sh` → `dispatch.py` → `release.plan`。`--dry-run` 只向标准输出写计划，执行路径使用相同的行对象。`release.lock.json` 和 `contract/freeze.json` 固定公共协议、开发及正式清单、SDK、原生 SHA、部署清单和字段。旧 P1、875 和 DE05 的 12 场顺序不会提供正式键。GL 为协议指纹，GM 根据每组实际资产、重复号、渲染起点、首决策及共同终点计算，原 CSV 字节哈希另列。配置与每组方法指纹分别记录。
 - `setup_school.sh` → `school.py`。`--check` 只验证已有资源，仍写短暂探针和预检证据。`--smoke` 完成初始化后跑两版开发集的五组。主机使用锁定官方环境，容器从镜像和只读目录启动，编译 span、E02 和 layers，验证动态加载、图像纹理、导航、GPU BF16、注意力和单卡对应关系。需要实际小样确认渲染、原生 MPC 和模型推理。
 - `sources.json` 将历史运行布局映射到本仓库。`deploy.py` 按清单逐字节校验。有名称相同而内容不同的 world。B/D 用 D 树，无记录未来 source，来自已提交步的当前观测，先积累历史，`step_C/score_de05/causal/world.py` 只在部署时映射到对应名。C/E 用 E 树的记录查询，只读允许的记录交通。A 不挂研究规划包。B–E 运行补丁由官方文件、原始 A 采集补丁和有限替换生成，所有覆盖文件必须和 `contract/overlays.json` 一致。控制器在调用点前后观测，不替换求解器。

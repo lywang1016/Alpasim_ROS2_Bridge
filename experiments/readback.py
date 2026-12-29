@@ -36,6 +36,15 @@ def check_source(job, group):
     for name, sha in settings["configs"].items():
         require(digest(job / "native" / name) == sha, "config drift")
     require(settings["group"] == group, "group mismatch")
+    if "dashboard" in settings:
+        from deploy import DASHBOARD
+
+        panel = job / "setup/runtime-dashboard.json"
+        require(
+            m["runtime-0"]["/repo/" + DASHBOARD] == [str(panel), False]
+            and digest(panel) == settings["dashboard"]["mounted"],
+            "telemetry overlay",
+        )
     if group == "A":
         require(
             "/opt/de03" not in m["runtime-0"] and not (job / "live").exists(),

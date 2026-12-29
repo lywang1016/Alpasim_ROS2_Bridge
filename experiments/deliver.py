@@ -74,6 +74,10 @@ def derive(job, out, row, attempt, meta):
     asset = request["asset"]
     group = row["group"]
     setup = readj(job / "setup/verified.json")
+    if row["mode"] == "FORMAL":
+        require("dashboard" in setup, "missing telemetry mount")
+    plot = job / "native/metrics_plot.png"
+    plot_error = job / "native/prometheus/metrics_plot_error.txt"
     require(
         request["dispatch"] == row
         and request["bridge"] == meta["commit"]
@@ -226,6 +230,11 @@ def derive(job, out, row, attempt, meta):
             gpu=gpu_stats,
             configs=setup["configs"],
             overlays=setup["overlays"],
+            telemetry_plot=dict(
+                dashboard=setup.get("dashboard"),
+                png_sha256=digest(plot) if plot.is_file() else None,
+                error_file=plot_error.is_file(),
+            ),
             model=ev["model"],
             timing=ev["clock"],
             launcher_basis=launch_basis,

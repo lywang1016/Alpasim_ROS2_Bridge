@@ -68,7 +68,8 @@ def recheck(batch, index, dest):
             require(
                 c["X"] == 1
                 and c["AL"]
-                and not c["AM"]
+                and not c["Y"]
+                and bool(c["AM"]) == (name == "B-S4")
                 and fields["score_end_us"] < fields["evaluation_end_us"],
                 "S4 full window",
             )
