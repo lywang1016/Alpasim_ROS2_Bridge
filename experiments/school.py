@@ -313,6 +313,22 @@ def doctor(cfg, stage, modes):
     )
 
 
+def smoke_groups(config_file):
+    """Keep independent development groups running after an incomplete result."""
+    partial = []
+    for group in "ABCDE":
+        result = subprocess.run(
+            ["bash", HERE / "run_full.sh", group, "--smoke", "--config", config_file]
+        )
+        if result.returncode == 2:
+            partial.append(group)
+        else:
+            result.check_returncode()
+    if partial:
+        print("SMOKE incomplete groups", *partial, file=sys.stderr, flush=True)
+        raise SystemExit(2)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, default=LOCAL)
@@ -363,18 +379,7 @@ def main():
         savej(out, proof)
         print("Verified", proof["bridge"], out, flush=True)
     if args.smoke:
-        for group in "ABCDE":
-            subprocess.run(
-                [
-                    "bash",
-                    HERE / "run_full.sh",
-                    group,
-                    "--smoke",
-                    "--config",
-                    args.config,
-                ],
-                check=True,
-            )
+        smoke_groups(args.config)
 
 
 if __name__ == "__main__":

@@ -5,12 +5,13 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import ledger
 from release import plan, ROOT, COLUMNS, PROTOCOL_ID
 from exporter import payload, write_zip, reduce_values
 from check_package import check
-from school import exclusive
+from school import exclusive, smoke_groups
 from synthetic import fixture
 from tools.check_storage import inspect
 from step_C.online_c02.clock import Clock
@@ -18,6 +19,22 @@ import verify_release as v
 
 
 class Plans(unittest.TestCase):
+    @patch("school.subprocess.run")
+    def test_partial_smoke_still_checks_e_and_exits_nonzero(self, run):
+        run.side_effect = [subprocess.CompletedProcess([], rc) for rc in (0, 0, 0, 2, 0)]
+        with self.assertRaises(SystemExit) as stopped:
+            smoke_groups(Path("test.toml"))
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertEqual([c.args[0][2] for c in run.call_args_list], list("ABCDE"))
+        self.assertTrue(all("--smoke" in c.args[0] for c in run.call_args_list))
+
+    @patch("school.subprocess.run")
+    def test_broken_smoke_launcher_aborts_the_batch(self, run):
+        run.return_value = subprocess.CompletedProcess([], 1)
+        with self.assertRaises(subprocess.CalledProcessError):
+            smoke_groups(Path("test.toml"))
+        run.assert_called_once()
+
     def test_real_rows_and_disjoint_modes(self):
         all_keys = set()
         for group in "ABCDE":

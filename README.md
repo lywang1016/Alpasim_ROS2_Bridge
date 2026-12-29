@@ -91,6 +91,8 @@ python3 -B experiments/verify_release.py --plans "$plans"
 bash experiments/setup_school.sh --check --smoke
 ```
 
+五组开发自检会在单组返回 PARTIAL 后继续检查其余组，最后列出未完整的组并返回退出码 2。启动器报错或收到中断时先修复现场，再用原命令恢复。正式组始终独立运行。
+
 ### 正式单组运行与取包
 
 准备好后在仓库根目录任选一行。每行独立运行一个组的 441 场，可先运行 E。各场从该组实时会话启动，训练、开发样本、875 场复验及其他组结果均不进入本组调度。A–E 采用同一 [441 场清单](step_A/manifests/pai_curated_val_441.csv)，26.01 有 177 场，26.04 有 264 场，同时保留 validation 220 场与 test 221 场。
