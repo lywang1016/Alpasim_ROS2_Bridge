@@ -198,9 +198,9 @@ def overlay(job, settings, mode, clock, group, repo, stage):
                 (
                     "            event_queue = self._create_initial_events()",
                     """            from step_E.online_de03 import live as de03
-                state.de03 = de03.start(self.driver, self.unbound, self.trafficsim.skip)
-                event_queue = self._create_initial_events()
-                event_queue.submit(SimulationEndEvent(timestamp_us=state.de03.clock.last))""",
+            state.de03 = de03.start(self.driver, self.unbound, self.trafficsim.skip)
+            event_queue = self._create_initial_events()
+            event_queue.submit(SimulationEndEvent(timestamp_us=state.de03.clock.last))""",
                 )
             ],
         )
@@ -216,14 +216,14 @@ def overlay(job, settings, mode, clock, group, repo, stage):
                     (
                         "        await broadcaster.broadcast(poses_message)",
                         """        await broadcaster.broadcast(poses_message)
-            from step_E.online_de03 import live as de03
-            begin = de03.now()
-            seen = []
-            for actor in poses_message.actor_poses.actor_poses:
-                if actor.actor_id != 'EGO':
-                    current = state.traffic_objs[actor.actor_id]
-                    seen.append(de03.box(actor, de03.dimensions(current.aabb.to_grpc()), current.label_class))
-            de03.committed(state.de03, state.unbound.rollout_uuid, ts_int, seen, begin)""",
+        from step_E.online_de03 import live as de03
+        begin = de03.now()
+        seen = []
+        for actor in poses_message.actor_poses.actor_poses:
+            if actor.actor_id != 'EGO':
+                current = state.traffic_objs[actor.actor_id]
+                seen.append(de03.box(actor, de03.dimensions(current.aabb.to_grpc()), current.label_class))
+        de03.committed(state.de03, state.unbound.rollout_uuid, ts_int, seen, begin)""",
                     )
                 ],
             )
@@ -237,7 +237,7 @@ def overlay(job, settings, mode, clock, group, repo, stage):
                 (
                     "        trajectory = trajectory_from_grpc(response.trajectory)",
                     """        self.de03_response = (int(time_now_us), response)
-            trajectory = trajectory_from_grpc(response.trajectory)""",
+        trajectory = trajectory_from_grpc(response.trajectory)""",
                 )
             ],
         )
@@ -251,9 +251,9 @@ def overlay(job, settings, mode, clock, group, repo, stage):
                 (
                     "        # --- Transform from noisy to true local frame ---",
                     """        from step_E.online_de03 import live as de03
-            drive_trajectory_noisy = de03.select(
-                svc.driver, state, step_start_us, route, dynamic_states_in_rig[-1], drive_trajectory_noisy)
-            # --- Transform from noisy to true local frame ---""",
+        drive_trajectory_noisy = de03.select(
+            svc.driver, state, step_start_us, route, dynamic_states_in_rig[-1], drive_trajectory_noisy)
+        # --- Transform from noisy to true local frame ---""",
                 )
             ],
         )
@@ -267,13 +267,13 @@ def overlay(job, settings, mode, clock, group, repo, stage):
                 (
                     "        await session_info.broadcaster.broadcast(LogEntry(controller_request=request))",
                     """        from step_E.online_de03 import live as de03
-            de03.sending(request)
-            await session_info.broadcaster.broadcast(LogEntry(controller_request=request))""",
+        de03.sending(request)
+        await session_info.broadcaster.broadcast(LogEntry(controller_request=request))""",
                 ),
                 (
                     "        await session_info.broadcaster.broadcast(LogEntry(controller_return=response))",
                     """        de03.returned(request, response)
-            await session_info.broadcaster.broadcast(LogEntry(controller_return=response))""",
+        await session_info.broadcaster.broadcast(LogEntry(controller_return=response))""",
                 ),
             ],
         )
@@ -305,6 +305,8 @@ def overlay(job, settings, mode, clock, group, repo, stage):
         ],
     )
     if mode != "A":
+        require(settings["overlays"] == readj(HERE / "contract/overlays.json")[mode],
+                "DE05 overlay byte mismatch")
         runtime = services["runtime-0"]
         (job / "live").mkdir()
         # Use explicit read-only copies. Do not mount any C01 data or historical directories.
