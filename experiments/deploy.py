@@ -9,10 +9,11 @@ import environment as env
 import native_run
 import yaml
 from a_pilot.common import digest, readj, require, savej
-from release import HERE, ROOT, SPEC
+from release import HERE, ROOT, SPEC, PATCH, MODE, runtime_files
 
 
-def build(stage, repo, mode):
+def build(stage, repo, group):
+    mode = MODE[group]
     ext = stage / ("bundle" + mode)
     sources = readj(HERE / "sources.json")[mode]
     frozen = SPEC["de05_active_" + mode]
@@ -25,6 +26,21 @@ def build(stage, repo, mode):
         else:
             shutil.copyfile(ROOT / src, file)
         require(digest(file) == frozen[name], "frozen source changed " + name)
+    if group in "DE":
+        target = runtime_files(group)
+        for name in target.keys() - frozen.keys():
+            (ext / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, ext / name)
+        subprocess.run(
+            ["patch", "--batch", "--fuzz=0", "-s", "-p1", "-i", PATCH],
+            cwd=ext,
+            check=True,
+        )
+        require(
+            {str(p.relative_to(ext)): digest(p) for p in ext.rglob("*") if p.is_file()}
+            == target,
+            "DE06 deployed bytes differ from lock",
+        )
     for src, lib in (("span.cpp", "span.so"), ("step_E/st_e02/kernel.cpp", "e02.so")):
         subprocess.run(
             ["g++", "-std=c++17", "-O3", "-fPIC", "-shared", src, "-o", lib],
@@ -34,14 +50,15 @@ def build(stage, repo, mode):
     return ext
 
 
-def probe(stage, repo, mode):
+def probe(stage, repo, group):
     from experiment import IMAGES
 
-    ext = build(stage, repo, mode)
+    mode = MODE[group]
+    ext = build(stage, repo, group)
     hashes = {str(p.relative_to(ext)): digest(p) for p in ext.rglob("*") if p.is_file()}
     env = [
         "DE03_MODE=" + mode,
-        "DE04_GROUP=" + mode,
+        "DE04_GROUP=" + group,
         "PYTHONDONTWRITEBYTECODE=1",
         "UV_NO_SYNC=1",
         "UV_OFFLINE=1",
@@ -88,6 +105,10 @@ print(json.dumps(dict(paths=live.origins(),shapely=shapely.__version__,numpy=np.
         ]
     )
     result = json.loads(subprocess.check_output(cmd, text=True))
+    require(
+        ("step_E.online_de06.selection" in result["paths"]) == (group in "DE"),
+        "incorrect final selector import",
+    )
     require(len(result["paths"]) >= 12, "incomplete container imports")
 
     evidence = dict(bundle=hashes, **result)
@@ -410,4 +431,6 @@ def overlay(job, settings, mode, clock, group, repo, stage):
     settings.update(
         mode=mode, group=group, score_version="native" if group == "A" else "S_v2_DE05"
     )
+    if group in "DE":
+        settings["final_version"] = "DE06"
     savej(job / "setup/verified.json", settings)

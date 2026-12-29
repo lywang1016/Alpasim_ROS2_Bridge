@@ -4,7 +4,17 @@ import sys
 import zipfile
 import statistics
 from pathlib import Path
-from release import SPEC, FORMAL, SMOKE, PROTOCOL_ID, COLUMNS, plan, require, pin
+from release import (
+    SPEC,
+    FORMAL,
+    SMOKE,
+    PROTOCOL_ID,
+    COLUMNS,
+    plan,
+    require,
+    pin,
+    runtime_files,
+)
 import verify_release as v
 from exporter import aggregate, packed_cost
 
@@ -126,7 +136,7 @@ def verify_scene(s, r):
     g = r["group"]
     if g != "A":
         loaded = s["modules"]["loaded"]
-        frozen = SPEC["de05_active_" + r["world"]]
+        frozen = runtime_files(g, legacy="final_version" not in r)
         require(
             all(loaded[k] == d for k, d in frozen.items())
             and (("step_C/online_c02/source.py" in loaded) == (g in "CE")),
@@ -158,6 +168,21 @@ def verify_scene(s, r):
         "GPU cost check",
     )
     for p in s["steps"][:-1]:
+        if "final_version" in r:
+            require(
+                p["final_version"] == r["final_version"] == "DE06"
+                and p["pool_size"] >= 1
+                and p["progress_ref_same"]
+                and p["all_F0"] == (p["out_F"] == 0)
+                and (not p["all_F0"] or p["brake_attempted"])
+                and p["parent_F"] == int(p["feasible"] > 0)
+                and (p["out_F"], p["out_S2"], p["out_Q"])
+                >= (p["parent_F"], p["parent_S2"], p["parent_Q"])
+                and (
+                    p["method"] != "P" or p["parent_local_hash"] == p["out_local_hash"]
+                ),
+                "DE06 parent guarantee",
+            )
         require(
             p["exact_mpc"] and max(p["gap_m"], p["gap_rad"]) < 0.001, "MPC delivery"
         )
@@ -193,7 +218,11 @@ def check(path, expected_mode=None):
         expected_mode in (None, mode) and run["protocol_id"] == PROTOCOL_ID,
         "mode or protocol",
     )
-    rows = plan(g, mode)
+    rows = plan(g, mode, legacy="final_version" not in run)
+    require(
+        run.get("final_version") == rows[0].get("final_version"),
+        "final method mismatch",
+    )
     indexed = {r["scene_id"]: r for r in rows}
     require(len({s["scene_id"] for s in scenes}) == len(scenes), "duplicate")
     require(

@@ -230,6 +230,9 @@ def derive(job, out, row, attempt, meta):
         and setup["requested_seed"] == row["seed"],
         "launch config",
     )
+    require(
+        setup.get("final_version") == row.get("final_version"), "deployed final method"
+    )
     stop = (
         readj(job / "live/no_output.json")
         if attempt["state"] == "NO_VALID_OUTPUT"

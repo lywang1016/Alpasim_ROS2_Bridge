@@ -68,7 +68,7 @@ def run_locked(root, rows, cfg, guard, stage, capture_only, revision):
     from deliver import finish
 
     group, mode = rows[0]["group"], rows[0]["mode"]
-    health = doctor(cfg, stage, [rows[0]["world"]])
+    health = doctor(cfg, stage, [group])
     guard()
     identity = dict(
         commit=clean(),

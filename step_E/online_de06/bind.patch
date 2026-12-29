@@ -1,0 +1,35 @@
+--- a/step_E/online_de03/live.py
++++ b/step_E/online_de03/live.py
+@@ -7,2 +7,3 @@
+ from .entry import select_e
++from step_E.online_de06.selection import optimize
+ from .r27 import R27
+@@ -205,2 +206,3 @@
+         score_version="S_v2_DE05",
++        final_version="DE06",
+         size=size,
+@@ -360,3 +362,3 @@
+         try:
+-            decision, search = sel.optimize(env.spatial, solver)
++            decision, search = optimize(sel, env.spatial, solver)
+         except Exception:
+@@ -448,3 +450,6 @@
+             group=os.environ["DE04_GROUP"],
+-            repair_only=not last and os.environ["DE04_GROUP"] in ("D", "E") and not s.dynamics.feasible.any(),
++            repair_only=False,
++            repair_seed=not last and not s.dynamics.feasible.any(),
++            final_version="DE06",
++            out_local_hash=None if last else decision.output["plan_hash"],
+             method=method,
+--- a/step_E/st_e02/planner.py
++++ b/step_E/st_e02/planner.py
+@@ -68,3 +68,3 @@
+ class Planner:
+-    def __init__(self, z, static):
++    def __init__(self, z, static, *, progress=None):
+         t = time.perf_counter()
+@@ -72,3 +72,3 @@
+         self.w = World(z, *static)
+-        self.ctx = route_progress(
++        self.ctx = progress if progress is not None else route_progress(
+             z["route"], self.w.off, z["xyz"] + z["rot"] @ self.w.off

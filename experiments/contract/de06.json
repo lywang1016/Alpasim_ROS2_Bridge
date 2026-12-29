@@ -1,0 +1,11 @@
+{
+  "version": "DE06",
+  "files": {
+    "step_E/online_de06/__init__.py": "0154607aacafc79bc08e3c97608c88f27c22cffd0fb240ad4c2c830e895d5f99",
+    "step_E/online_de06/order.py": "ed8c6a4f6bc8504dbdce38cfc6cb67a6584fd8a7a6d8e18f2b4cb0434efa5afe",
+    "step_E/online_de06/selection.py": "ccae21cce9f7491c6aae95701cfc2423b26c50c4442ac38a7135920b1679f6f1",
+    "step_E/online_de03/live.py": "e3a5e237e08bb0aabe279d4fc3ada0f94631c86e95ab2ea0b6e5261ddd540860",
+    "step_E/st_e02/planner.py": "0cb628e5eb6e46ddb4538a77e3a65639e150956e1c5c48ae86d890f1fae30ea5"
+  },
+  "patch": "e2aa374a6ee8c63c538f4408b9693237f21f1fc9d0337e0a33003babe13730ff"
+}

@@ -49,6 +49,15 @@ PROTOCOL = dict(
 )
 PROTOCOL_ID = pin(PROTOCOL)
 RELEASE = readj(HERE / "release.lock.json")
+DE06 = readj(HERE / "contract/de06.json")
+PATCH = ROOT / "step_E/online_de06/bind.patch"
+
+
+def runtime_files(group, *, legacy=False):
+    files = SPEC["de05_active_" + MODE[group]]
+    if group in "DE" and not legacy:
+        return files | DE06["files"]
+    return files
 
 
 def check_sources():
@@ -69,6 +78,7 @@ def check_sources():
         (HERE / "contract/parameters.json", "parameters"),
         (HERE / "contract/overlays.json", "overlays"),
         (HERE / "sources.json", "deployment"),
+        (HERE / "contract/de06.json", "de06"),
         (DEV, "smoke"),
     ):
         require(digest(file) == RELEASE[key], "Release drift: " + key)
@@ -106,6 +116,13 @@ def check_sources():
         "development overlap",
     )
     sources = readj(HERE / "sources.json")
+    require(
+        DE06["version"] == "DE06" and digest(PATCH) == DE06["patch"],
+        "DE06 binding drift",
+    )
+    for name, sha in DE06["files"].items():
+        if name not in sources["D"]:
+            require(digest(ROOT / name) == sha, "DE06 runtime drift " + name)
     for mode, mapping in sources.items():
         spec = SPEC["de05_active_" + mode]
         require(mapping.keys() == spec.keys(), "runtime file list")
@@ -148,14 +165,16 @@ def clean():
     return head()
 
 
-def plan(group, mode):
+def plan(group, mode, *, legacy=False):
     check_sources()
     require(
         mode in ("SMOKE", "FORMAL", "SYNTHETIC") and group in METHODS, "dispatch mode"
     )
     world = "A" if group == "A" else MODE[group]
     method = METHODS[group]
-    implementation = SPEC["de05_active_" + world] if world != "A" else COMMON["model"]
+    implementation = (
+        runtime_files(group, legacy=legacy) if world != "A" else COMMON["model"]
+    )
     method_id = pin([method, world, ACCESS[group], implementation, PROTOCOL_ID])
     rows = []
     for scene in SMOKE if mode == "SMOKE" else FORMAL:
@@ -172,6 +191,8 @@ def plan(group, mode):
             replicate=1,
         )
         # The driver treats zero as a request for a fresh random draw.
+        if group in "DE" and not legacy:
+            identity["final_version"] = DE06["version"]
         seed = int(pin([sid, 1])[:8], 16) % (2**31 - 1) + 1
         rows.append(
             dict(

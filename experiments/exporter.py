@@ -199,13 +199,13 @@ def aggregate(run, scenes, attempts, cost, issues):
         GH="10 Hz，前广角及长焦各 5 帧，左右前侧与左右后侧各 3 帧，跨度 2 s，RECORDED / V5。"
         + ACCESS[g],
         GI="原序 K=6，64 个未来点，"
-        + METHODS[g]
+        + run["description"]
         + ("，R2.7 基本 8 轮 × 16，按冻结条件修复" if g in "DE" else ""),
         GJ=SPEC["model_repo"] + "@" + SPEC["model_revision"],
         GK=f"Bridge {','.join(run['capture_commits']) or run['bridge_commit']} / analysis {run['analysis_commit']} / native {SPEC['native_commit']} / SDK {SPEC['model_sdk_commit']}",
         GL=run["protocol_id"],
         GM=run["manifest_id"],
-        GN=METHODS[g]
+        GN=run["description"]
         + "。"
         + run["mode"]
         + "。预热及末节点口径见 cost.json，缺测与证据见 field_audit.json 和 scenes.jsonl，重试、硬件与版本见 attempts.csv 和 run.json。",
@@ -371,7 +371,12 @@ def payload(root, rows, scenes, attempts, meta, issues):
         group=group,
         status=status,
         method=SPEC["groups"][group],
-        description=METHODS[group],
+        description=METHODS[group]
+        + (
+            "，DE06 原始父轨迹与完整优化池统一终选，必要时受约束减速"
+            if group in "DE"
+            else ""
+        ),
         run_id=pin([mode, group, meta["commit"], [a["attempt_id"] for a in attempts]])[
             :24
         ],
@@ -398,6 +403,8 @@ def payload(root, rows, scenes, attempts, meta, issues):
         seed_policy=PROTOCOL["seed"],
         randomness="session seed + inference_count，逐步 CPU/CUDA 状态在 NAS",
     )
+    if group in "DE":
+        run["final_version"] = rows[0]["final_version"]
     cost = packed_cost(scenes, attempts, meta["hardware"])
     row, audit = aggregate(run, scenes, attempts, cost, issues)
     checks = dict(

@@ -11,7 +11,8 @@ from a_pilot.native import messages, payload_hash
 from a_pilot.telemetry import records, quat_error
 from scipy.spatial.transform import Rotation
 from step_E.score_de05.independent import metrics, quality, close, plans
-from release import HERE, SPEC, pin
+from release import HERE, SPEC, pin, runtime_files
+from step_E.online_de06.review import inspect_pool
 
 
 def lines(file):
@@ -62,7 +63,9 @@ def check_source(job, group, *, stopped=False, development=False):
         settings["overlays"] == readj(HERE / "contract/overlays.json")[mode],
         "native hook byte drift",
     )
-    spec = SPEC["de05_active_" + mode]
+    unified = settings.get("final_version") == "DE06"
+    require(not unified or group in "DE", "unauthorized final selector")
+    spec = runtime_files(group, legacy=not unified)
     require(
         m is None or m["runtime-0"]["/opt/de03"] == [str(job / "extension"), False],
         "extension not mounted read-only",
@@ -79,6 +82,9 @@ def check_source(job, group, *, stopped=False, development=False):
         "runtime file drift",
     )
     start = readj(job / "live/start.json")
+    require(
+        start.get("final_version") == settings.get("final_version"), "final version"
+    )
     done = None if stopped else readj(job / "live/complete.json")
     require(
         start["mode"] == mode
@@ -88,6 +94,9 @@ def check_source(job, group, *, stopped=False, development=False):
     )
     for doc in [start] if stopped else [start, done]:
         origins = doc["origins"]
+        require(
+            ("step_E.online_de06.selection" in origins) == unified, "selector import"
+        )
         require(
             all(
                 p.startswith("/opt/de03/") and p[10:] in seen for p in origins.values()
@@ -167,11 +176,36 @@ def selector(live, g, f, sd, edge, terminal):
             )
         else:
             meta = readj(search)
+            unified = f.get("final_version") == "DE06"
+            results, method = meta["results"], meta["method"]
             with np.load(live / f"tree_{i:03d}.npz", allow_pickle=False) as raw:
-                tree = {k: raw[k] for k in raw.files if "_trace_" in k}
+                tree = {
+                    k: raw[k]
+                    for k in raw.files
+                    if "_trace_" in k
+                    or (
+                        unified
+                        and k.endswith(
+                            (
+                                "_proposed",
+                                "_valid",
+                                "_distance",
+                                "_mask",
+                                "final_x",
+                                "final_r",
+                            )
+                        )
+                    )
+                }
+            if unified:
+                audit = meta["metrics"]["DE06"]
+                results = results | {"OUT": audit["old_output"]}
+                method = audit["old_method"]
+                off = np.asarray(readj(live / "start.json")["offset"][:3])
+                row.update(inspect_pool(a, tree, meta, f, off))
             n = plans(
                 tree,
-                meta["results"],
+                results,
                 meta["pool"],
                 k,
                 six,
@@ -179,7 +213,7 @@ def selector(live, g, f, sd, edge, terminal):
                 meta["st_calls"],
                 meta["reasons"],
                 meta["gap0"],
-                meta["method"],
+                method,
                 meta["branch"],
                 meta["metrics"]["S_v2"],
             )
@@ -273,6 +307,11 @@ def delivered(job, g, clock, *, stop=None):
     if g != "A":
         choices = lines(live / "choices.jsonl")
         require(len(choices) == len(ticks), "selection count")
+        version = readj(live / "start.json").get("final_version")
+        require(
+            all(c.get("final_version") == version for c in choices),
+            "mixed selector versions",
+        )
         sent = lines(live / "sent.jsonl")
         done = lines(live / "done.jsonl")
         require(
@@ -372,6 +411,12 @@ def delivered(job, g, clock, *, stop=None):
         else:
             pos = np.linalg.norm(x - plan.positions[1:], axis=1).max()
             rad = quat_error(Rotation.from_matrix(r).as_quat(), plan.quaternions[1:])
+            if version == "DE06":
+                require(
+                    np.linalg.norm(plan.positions[0]) < 0.001
+                    and Rotation.from_quat(plan.quaternions[0]).magnitude() < 0.001,
+                    "current pose",
+                )
             require(
                 sent[i + 22]["reference_hash"] == payload_hash(ref)
                 and done[i + 22]["t0_us"] == t,
