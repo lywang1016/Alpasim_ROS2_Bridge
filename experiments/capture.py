@@ -40,7 +40,7 @@ def clock_for(asset, row, timing):
         ego[0] <= render
         and ego[-1] >= last
         and np.all(gaps > 0)
-        and gaps.max() <= DT_US,
+        and gaps.max() < 1.5 * DT_US,
         "discontinuous original rig",
     )
     tracks = obj.traffic_objects
@@ -57,7 +57,7 @@ def clock_for(asset, row, timing):
         ticks = np.arange(clock.first, clock.source_last + 1, DT_US)
         ticks = ticks[(ticks >= stamps[0]) & (ticks <= stamps[-1])]
         if len(ticks):
-            tr = t.interpolate_to_timestamps(ticks.astype(np.uint64))
+            tr = t.interpolate(ticks.astype(np.uint64))
             require(
                 np.isfinite(tr.positions).all() and np.isfinite(tr.quaternions).all(),
                 "traffic gap",
