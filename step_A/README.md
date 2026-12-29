@@ -155,6 +155,8 @@ S04=clipgt-00040136-e651-4abd-991d-0655ccda9430
 
 确认 `verified=true`、`qc/gate.json`、`evaluation.json`、`tables/resources.csv` 和 `complete.json`。复核 ASL、Parquet、原始结果、全部逐步 JSONL/NPZ、图像和标定引用、候选顺序、选择、控制、RNG、缺测标记、U、计分时间窗、事件、距离、时长、峰值显存和读回。通过后再准备第二场。
 
+**两个开发样本和正式任务均按技术质量验收。** `complete.json` 的 `verified` 表示技术完成。驾驶表现看 `evaluation.json` 和正式报告 `records` 中的 `native_status`、`passed`、`failure_reason`、`score` 与 `recomputed_U`。驾驶失败、碰撞、越界和合法零分全部保留并参与对应统计。单独查看 `tables/runs.csv` 时，`full_events` 是完整执行窗的事件，官方结论以计分窗为准。判断规则见[技术验收与驾驶表现](docs/protocol.md#技术验收与驾驶表现)。
+
 ```bash
 "${CLI[@]}" asset --config "$CFG" --scene "$S04" --fetch
 "${CLI[@]}" configure --config "$CFG" --scene "$S04" --out "$ARCH/config-2604"
@@ -192,6 +194,8 @@ test ! -f "$ARCH/.pause-A" || mv "$ARCH/.pause-A" "$ARCH/pause-$(date +%s)"
 
 `archive/{smoke,formal}/协议指纹/全局键/attempt-*` 保存每次尝试。`attempt.json` 记录替代关系，`health.json` 记录环境，`failure.json` 标注技术阶段。未登记或中断的目录保留。`manifest.json` 列出文件大小、SHA 和链接，重开读回成功才发布 `complete.json`。恢复和统计会重新读原件及共享场景，大数据卷需要时间。已登记文件损坏、重复登记、混用协议或挂载变化都会阻断，须核对备份和现场。不得删除低分、碰撞、偏离或接管失败的有效记录来重新抽样。
 
+中断后先用 `resume --dry-run` 查看 `verified` 和 `attempt_issues`，用 `report` 输出文件核对 `pending_keys` 和 `records`。有有效完成回执的键会跳过，历史失败仍列出。仅有临时回执或技术失败的尝试不计入有效结果。先解决挂载、启动、数据或评分异常，再为未完成键启动独立尝试。若已登记结果复读报错，先停机核查，禁止手工补写回执。
+
 后续阶段只在交集 173 个片段的协议、资产、起点和原始记录复用审核通过后，增量冻结新清单，例如 `"${CLI[@]}" plan --through P4 --freeze "$ARCH/A-P4-v1.json" --ack-reuse`。后续实际启动也需 `--ack-reuse`，每次只指定一个阶段。前序未完成会阻断。两表分别汇总，不合并成一个总分。441 先场景内再场景间等权。875 每轮按官方窗里程和有责或越界的场景数计算，零事件保留总量并记 NA。三轮完整且均有限才计算均值和样本标准差。详见[协议](docs/protocol.md)。
 
 ## 6. 独立重评和排错
@@ -217,3 +221,19 @@ read -r -p '独立会话二 ' RIGHT
 | 指纹或清单不一致 | 取回原提交和原冻结文件，核实两次验收。不要直接改清单或收据 |
 
 **家庭验证范围**　已实测源码检查、历史原件重评、只读设备和镜像核对、隔离的 S2 配置生成与 Compose 解析、两版预览、故障和续跑模拟。首次安装、镜像导入、实际下载、Blackwell 容器、学校持久卷、两版开发闭环和 P1 均待学校验收。
+
+## 7. A01R 验收修订的离线回归
+
+沿用 0.2.1 和原生版本锁。新增的验收模块依赖 Python 标准库及已有的独立复算函数。代码和协议说明参与实现指纹，旧提交及旧计划的读回方式见[协议](docs/protocol.md#恢复)。在学校部署已审查的干净版本，核对新指纹并按第 4 节重新验收两版开发场景，再按第 5 节使用新文件名冻结计划。
+
+第 4 节的单元测试包含驾驶失败、技术故障、统计分母及中断恢复夹具。真实 A01R 回放需另行提供只读批次、原始缓存和独立的空白工作空间。在 Bridge 根目录设置 `N`、`BATCH`、`SCRATCH`，分别指向官方工程、包含 `raw/jobs.csv` 的批次和仓库外空目录。以下命令只重建历史结果，原始 USDZ 和各次输入会复制到暂存区，预留至少 25 GiB。所有测试链接均指向暂存区内部。
+
+```bash
+export PYTHONDONTWRITEBYTECODE=1 GIT_OPTIONAL_LOCKS=0 HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES=""
+mkdir "$SCRATCH/old"
+git archive 6220d802902bef2937bbeabe231c38a0bcde2b9e step_A | tar -x -C "$SCRATCH/old"
+PYTHONPATH="$SCRATCH/old/step_A" "$N/.venv/bin/python" -B step_A/tests/replay_acceptance.py "$BATCH" "$SCRATCH/before" --baseline
+PYTHONPATH="$PWD/step_A" "$N/.venv/bin/python" -B step_A/tests/replay_acceptance.py "$BATCH" "$SCRATCH/after" --native "$N"
+```
+
+分别检查两个目录的 `evidence.json`。回放沿用历史开发键，将统计范围限定在开发子集。调度试验替换了挂载检查和学校验收前置条件，禁止启动原生运行。临时结果不能并入正式清单。

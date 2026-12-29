@@ -1,5 +1,6 @@
 """Small offline contracts. No external services or downloaded assets."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,12 +15,12 @@ import environment
 import experiment as exp
 import native_run
 import serial
-from a_pilot.common import digest, savej, readj
+from a_pilot.common import digest, savej, readj, table
 from a_pilot.telemetry import expected_images
 from tools import check_storage
 
 
-class HandoffTests(unittest.TestCase):
+class ArchiveFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.samples = list(exp.inventory()[2].values())
@@ -30,6 +31,158 @@ class HandoffTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
 
+    def job(self, task=None, flags=("offroad",), progress=1.0):
+        t = task or self.task
+        job = serial.begin(self.root, t, "software", "plan")
+        scene = t["scene"]["scene_id"]
+        key = scene + "@t0=AUTO"
+        run = job.name
+        asl = Path("native/rollouts") / key / "rollout/rollout.asl"
+        for path in [
+            asl,
+            asl.with_name("metrics.parquet"),
+            "native/eval-config.yaml",
+            "setup/containers.json",
+            "trace/evidence.json",
+            "trace/model-loaded.json",
+            "trace/sdk_0.npz",
+            "report/aligned.npz",
+            "qc/visibility.npz",
+            "tables/resources.csv",
+            "tables/runs.csv",
+        ]:
+            f = job / path
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(run.encode())
+        asset = self.root / (t["scene"]["uuid"] + ".usdz")
+        asset.write_bytes(b"fixture")
+        savej(
+            job / "setup/verified.json",
+            {
+                "cache": str(asset),
+                "asset_sha256": digest(asset),
+                "clip": scene,
+                "expected": 1,
+                "common": t["identity"]["protocol"],
+                "replicate_id": t["identity"]["replicate_id"],
+            },
+        )
+        savej(
+            job / "launch.json",
+            {"exit_code": 0, "expected_driven_steps": 1, "asset": {"sha256": digest(asset)}},
+        )
+        fields = {
+            "collision_at_fault": float("collision_at_fault" in flags),
+            "offroad": float("offroad" in flags),
+            "left_corridor_laterally": float("left_corridor_laterally" in flags),
+            "gt_dist_traveled_m": 10.0,
+            "progress_clipped_rel": progress,
+            "progress_rel": 1.0,
+            "progress_score": min(1.0, progress / 0.8),
+            "dist_to_gt_trajectory": 0.0,
+            "lateral_dist_to_gt_trajectory": 0.0,
+        }
+        outcome = {
+            "status": "fail" if flags else "pass",
+            "passed": not flags,
+            "failure_reason": flags[0] if flags else None,
+            "score": 0.0 if flags else fields["progress_score"],
+            "score_metrics": fields,
+        }
+        ids = {
+            "rollout_id": "rollout",
+            "scene_key": key,
+            "run_uuid": hashlib.sha256(run.encode()).hexdigest(),
+        }
+        totals = {
+            "dist_traveled_m": 100.0,
+            "offroad_or_collision_at_fault": int(
+                "offroad" in flags or "collision_at_fault" in flags
+            ),
+        }
+        table(
+            job / "report/windows.csv",
+            [
+                {"t_s": 0.0, "in_score": True, "dist_traveled_m": 0.0, "fault_or_off": 0},
+                {
+                    "t_s": 0.1,
+                    "in_score": True,
+                    "dist_traveled_m": 100.0,
+                    "fault_or_off": totals["offroad_or_collision_at_fault"],
+                },
+            ],
+        )
+        native = {
+            "schema_version": 1,
+            "scene_score_enabled": True,
+            "n_failed_rollouts": 0,
+            "rollouts": [dict(**ids, **outcome, metrics=dict(**ids, **fields, **totals))],
+        }
+        for folder in ("native/aggregate", "aggregation"):
+            (job / folder).mkdir(parents=True)
+            savej(job / folder / "results-summary.json", native)
+        savej(job / "report/official-original.json", native)
+        savej(
+            job / "report/sources.json",
+            {
+                "asl": {"sha256": digest(job / asl)},
+                "parquet": {"sha256": digest(job / asl.with_name("metrics.parquet"))},
+                "summary": {"sha256": digest(job / "native/aggregate/results-summary.json")},
+                "run_file/eval-config.yaml": {"sha256": digest(job / "native/eval-config.yaml")},
+                "trace_sha256": {p.name: digest(p) for p in (job / "trace").iterdir()},
+            },
+        )
+        savej(
+            job / "report/summary.json",
+            {
+                "score": {
+                    "official_U": outcome["score"],
+                    "recomputed_U": outcome["score"],
+                    "checks": {"score_exact": True},
+                    "score_frames": 2,
+                    "official_end_s": 0.1,
+                }
+            },
+        )
+        savej(
+            job / "qc/gate.json",
+            {
+                "passed": True,
+                "failed": [],
+                "report": "report",
+                "review_sha256": digest(job / "report/summary.json"),
+            },
+        )
+        status = outcome.pop("status")
+        savej(
+            job / "evaluation.json",
+            dict(
+                native_status=status,
+                **outcome,
+                **totals,
+                n_failed_rollouts=0,
+                recomputed_U=outcome["score"],
+                score_frames=2,
+                score_end_s=0.1,
+                max_error=0.0,
+                decisions=1,
+                rng=1,
+                selected=1,
+                calibration_count=6,
+                scene_id=scene,
+                candidates=6,
+                links=22,
+                gate_sha256=digest(job / "qc/gate.json"),
+                run_uuid=run,
+                aggregate_run_uuid=ids["run_uuid"],
+                rollout_id="rollout",
+                asl_sha256=digest(job / asl),
+            ),
+        )
+        return job
+
+
+class HandoffTests(ArchiveFixture):
     def fixture(self, row):
         p = self.root / (row["uuid"] + ".usdz")
         with zipfile.ZipFile(p, "x") as z:
@@ -189,70 +342,6 @@ class HandoffTests(unittest.TestCase):
         self.assertIsNone(report["Edge875"]["complete_rounds"][0]["km_per_incident"])
         self.assertEqual(serial.aggregate(rows, ["a"], ["a"])["PAI441"]["U"], 0.5)
 
-    def job(self):
-        t = self.task
-        job = serial.begin(self.root, t, "software", "plan")
-        asl = "native/rollouts/session/rollout/rollout.asl"
-        for path in [
-            asl,
-            "native/rollouts/session/rollout/metrics.parquet",
-            "native/aggregate/results-summary.json",
-            "setup/containers.json",
-            "trace/evidence.json",
-            "trace/model-loaded.json",
-            "trace/sdk_0.npz",
-            "report/aligned.npz",
-            "qc/visibility.npz",
-            "report/summary.json",
-            "tables/resources.csv",
-            "tables/runs.csv",
-        ]:
-            f = job / path
-            f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_bytes(b"fixture")
-        asset = self.root / (t["scene"]["uuid"] + ".usdz")
-        asset.write_bytes(b"fixture")
-        savej(
-            job / "setup/verified.json",
-            dict(
-                cache=str(asset),
-                asset_sha256=digest(asset),
-                clip=t["scene"]["scene_id"],
-                common=t["identity"]["protocol"],
-                replicate_id=1,
-            ),
-        )
-        savej(
-            job / "qc/gate.json",
-            dict(
-                passed=True,
-                failed=[],
-                report="report",
-                review_sha256=digest(job / "report/summary.json"),
-            ),
-        )
-        savej(
-            job / "evaluation.json",
-            dict(
-                native_status="pass",
-                decisions=1,
-                rng=1,
-                selected=1,
-                calibration_count=6,
-                scene_id=t["scene"]["scene_id"],
-                candidates=6,
-                links=22,
-                gate_sha256=digest(job / "qc/gate.json"),
-                run_uuid="session",
-                aggregate_run_uuid="aggregated",
-                rollout_id="rollout",
-                asl_sha256=digest(job / asl),
-                score=0.0,
-                offroad_or_collision_at_fault=1,
-            ),
-        )
-        return job
-
     def test_complete_retry_resume_retains_driving_failure(self):
         first = serial.begin(self.root, self.task, "software", "plan")
         savej(first / "failure.json", dict(stage="asset"))
@@ -262,6 +351,8 @@ class HandoffTests(unittest.TestCase):
         serial.publish(job, self.task, lambda: None)
         done, issues = serial.scan(self.root, [self.task])
         self.assertEqual(done[self.task["key"]]["score"], 0)
+        self.assertEqual(done[self.task["key"]]["native_status"], "fail")
+        self.assertIs(done[self.task["key"]]["passed"], False)
         self.assertEqual(len(issues), 1)
         self.assertTrue((first / "failure.json").is_file())
         with self.assertRaises(ValueError):

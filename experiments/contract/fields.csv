@@ -1,0 +1,218 @@
+﻿column,category,title,unit,mode,source,key,rule
+B,实验组,组别,文本,固定,方法清单,group,A–K 固定行，按组别与原始记录匹配。
+C,实验组,闭环方法,文本,固定,方法清单,description,A–I 共用冻结的 Edge 候选生成器。J、K 运行各自原生策略。
+D,核验状态,结果,状态,自动,工作簿,按本表计算,两批场景齐全、关键指标与来源可复查且经人工确认后，显示已核验。
+E,核验状态,成本,状态,自动,工作簿,按本表计算,检查硬件、参数、计时、显存、每场耗时等成本记录。独立于结果核验。
+F,核心表现,官方 U · 场景等权,分,自动,工作簿,按本表计算,正式核验后显示官方 U。主比较使用同一批场景。
+G,核心表现,碰撞 · 全程占比,% 场景,自动,工作簿,按本表计算,全程发生碰撞的场景数除以有效全程场景数。每场最多计一次。
+H,核心表现,有责碰撞 · 全程占比,% 场景,自动,工作簿,按本表计算,全程发生有责碰撞的场景数除以有效全程场景数。每场最多计一次。
+I,核心表现,驶离道路 · 全程占比,% 场景,自动,工作簿,按本表计算,全程发生驶离道路的场景数除以有效全程场景数。每场最多计一次。
+J,核心表现,有责或驶离 · 全程占比,% 场景,自动,工作簿,按本表计算,全程发生有责碰撞或驶离道路的场景数除以有效全程场景数。每场最多计一次。
+K,核心表现,净进度 · 米 / 场,m,自动,工作簿,按本表计算,对各场全程净进度求均值，沿记录路线投影。
+L,核心表现,纵向 jerk · RMS，m/s³,m/s³,自动,工作簿,按本表计算,对每场纵向 jerk 的均方根求均值。
+M,核心表现,规划 P95 · 毫秒,ms,自动,工作簿,按本表计算,通过成本核验后显示预热后驾驶 RPC 的 P95。
+N,场景覆盖,26.01 · 有效场景,场,录入,质检汇总,n_26_01,177 个唯一场景。一次技术重试成功只算一个有效结果。
+O,场景覆盖,26.04 · 有效场景,场,录入,质检汇总,n_26_04,264 个唯一场景。对照清单逐个核验场景与资产。
+P,场景覆盖,全程安全 · 有效场景,场,录入,质检汇总,full_valid_n,全程碰撞、责任和道路标志均可用的场景交集。缺测不算安全。
+Q,场景覆盖,技术失败 · 尝试数,次,录入,质检汇总,technical_failure,统计技术失败的闭环尝试，包含后续重试成功的原尝试。排除启动前拦截。
+R,场景覆盖,提前结束 · 场景数,场,录入,质检汇总,early_end,按协议报告，包括导致提前终止的驾驶失败，保留原因。
+S,场景覆盖,技术重试 · 次数,次,录入,质检汇总,retry_n,同一实验键的额外技术尝试，不增加场景权重。
+T,场景覆盖,未解决 · 技术问题,项,录入,质检汇总,unresolved_n,未解决的问题须复核，已补齐的重试不阻塞核验。
+U,场景覆盖,规划使用的 · 信息来源,文本,录入,质检汇总,input_access,按实际可用性记录。C、E 固定为未来真值。B、D 要说明当前 BEV 的来源。
+V,场景覆盖,结果审核 · 人工确认,文本,录入,质检汇总,qc_status,通过前核验逐场覆盖、官方分数复算、技术失败、输入权限和缺测说明。
+W,场景覆盖,逐场结果索引 · 路径或版本号,文本,录入,质检汇总,run_manifest_ref,可回溯到逐场结果、配置、原始数据与校验清单。勿填临时下载地址。
+X,官方计分窗,官方 U · 场景均值,分,录入,原生结果,rollouts[].score,对每场 rollouts[].score 等权求均值，保留原始精度。复算值只用于核对。
+Y,官方计分窗,有责碰撞 · 场景数,场,录入,原生结果,score_collision_at_fault,原生计分窗内出现有责碰撞的场景数。
+Z,官方计分窗,驶离道路 · 场景数,场,录入,原生结果,score_offroad,原生计分窗内发生驶离道路的场景数。
+AA,官方计分窗,有责或驶离 · 并集场景数,场,录入,原生结果,offroad_or_collision_at_fault,原生标志取逻辑或，再逐场求和。同时触发只计一次。
+AB,官方计分窗,侧向出走廊 · 场景数,场,录入,原生结果,score_left_corridor_laterally,原生计分窗内侧向离开走廊的场景数。
+AC,官方计分窗,计分里程 · 总米数,m,录入,原生结果,dist_traveled_m,官方窗内自车行驶距离之和。与全程里程、参考车里程分开。
+AD,官方计分窗,参考里程 · 米 / 场,m,录入,原生结果,score_gt_dist_traveled_m,各场计分窗内参考车距离的均值。
+AE,官方计分窗,截断进度 · 均值,% 整体,录入,原生结果,score_progress_clipped_rel,原生截断相对进度的场景等权均值。
+AF,官方计分窗,原始进度比 · 均值,倍,录入,原生结果,progress_rel,原生未截断相对进度，按场景等权，允许超过 1。
+AG,官方计分窗,进度得分 · 均值,分,录入,原生结果,score_progress_score,原生 progress_score 的场景均值。
+AH,官方计分窗,参考轨迹 · 距离，米,m,录入,原生结果,dist_to_gt_trajectory,按官方几何定义取逐场值均值。若版本未输出，记录缺测。
+AI,官方计分窗,参考轨迹 · 横距，米,m,录入,原生结果,lateral_dist_to_gt_trajectory,原生横向几何偏离的逐场均值。
+AJ,官方计分窗,计分时长 · 秒 / 场,s,录入,原生结果,score_end_s,从接管到计分截止的逐场时长均值，含触发帧。
+AK,官方计分窗,U 复算 · 最大绝对差,分,录入,独立复核,abs_error,所有正式场景中独立复算与官方 U 的最大绝对差。
+AL,全程安全,碰撞 · 场景数,场,录入,runs.csv,collision,完整执行窗内出现碰撞标志的唯一场景数。每场按布尔值统计一次。
+AM,全程安全,有责碰撞 · 场景数,场,录入,runs.csv,fault,完整执行窗内出现有责碰撞标志的唯一场景数。每场按布尔值统计一次。
+AN,全程安全,驶离道路 · 场景数,场,录入,runs.csv,offroad,完整执行窗内出现驶离道路标志的唯一场景数。每场按布尔值统计一次。
+AO,全程安全,有责或驶离 · 场景数,场,录入,runs.csv,fault_or_off,完整执行窗内出现有责或驶离标志的唯一场景数。每场按布尔值统计一次。
+AP,全程安全,碰撞或驶离 · 场景数,场,录入,runs.csv,any_or_off,完整执行窗内出现碰撞或驶离标志的唯一场景数。每场按布尔值统计一次。
+AQ,全程安全,仅截止后 · 有责或驶离,场,录入,runs.csv,post_cutoff_only_n,计分窗内未触发有责或驶离，完整执行窗内触发的场景数。
+AR,全程安全,驾驶失败 · 场景数,场,录入,runs.csv,driving_failure_n,计分窗有责、驶离或侧向出走廊，或全程有责、驶离的并集。保留驾驶失败。
+AS,全程安全,全程里程 · 总米数,m,录入,runs.csv,traveled_m,全程有效场景自车 rig 的 XY 折线长度之和。
+AT,全程安全,全程时长 · 总秒数,s,录入,runs.csv,full_s,接管后实际观测到的时间之和。
+AU,全程安全,接触持续 · 总秒数,s,录入,runs.csv,full_collision_s,各场全程任意接触时长之和。多对象同时接触不重复计时。
+AV,全程安全,有责持续 · 总秒数,s,录入,runs.csv,full_fault_s,全程有责标志持续时间之和。
+AW,全程安全,首次接触 · 平均秒数,s,录入,runs.csv,first_contact_s,仅在有接触且时间可用的场景中计算，起点为接管。
+AX,接触事件,接触事件 · 次数,次,录入,exposure.csv,any_time_count,按连续接触时间段计，多个对象并发计一段。 取 run / full 行，不能叠加批次汇总。
+AY,接触事件,起始即有责 · 次数,次,录入,exposure.csv,onset_time_count,接触开启时已有责任标志。 取 run / full 行，不能叠加批次汇总。
+AZ,接触事件,期间有责 · 次数,次,录入,exposure.csv,ever_time_count,接触期间任一时刻出现责任标志。 取 run / full 行，不能叠加批次汇总。
+BA,接触事件,逐对象接触 · 次数,次,录入,exposure.csv,pair_count,按对象分别合并连续接触。 取 run / full 行，不能叠加批次汇总。
+BB,接触事件,逐对象有责 · 次数,次,录入,exposure.csv,pair_ever_count,按对象合并后，期间曾出现责任标志的事件。 取 run / full 行，不能叠加批次汇总。
+BC,接触事件,前方接触 · 次数,次,录入,exposure.csv,front,按事件记录的前方标志累计。 取 run / full 行，不能叠加批次汇总。
+BD,接触事件,侧向接触 · 次数,次,录入,exposure.csv,lateral,按事件记录的侧向标志累计。 取 run / full 行，不能叠加批次汇总。
+BE,接触事件,后方接触 · 次数,次,录入,exposure.csv,rear,按事件记录的后方标志累计。 取 run / full 行，不能叠加批次汇总。
+BF,接触事件,动态最小 · 间距，米,m,录入,exposure.csv,min_xy_m,全程动态对象足迹最小 XY 间距，取有观测的全局最小值。
+BG,接触事件,静态最小 · 间距，米,m,录入,runs.csv,static_min_clearance_xy_m,全程静态物体最小 XY 间距，单列可观测覆盖。
+BH,接触事件,静态观测 · 帧数,帧,录入,runs.csv,static_observed_frames,存在有效静态观测的总帧数。
+BI,碰撞时间 TTC,全程有效 · 秒,s,录入,exposure.csv,full / valid_s,含接触期间。按 run 行累计有效时长，包括右删失。
+BJ,碰撞时间 TTC,全程低值 · 秒,s,录入,exposure.csv,full / below_s,含接触期间。累计 TTC 严格小于 1.5 秒的有效时长。
+BK,碰撞时间 TTC,全程未知 · 秒,s,录入,exposure.csv,full / unknown_s,含接触期间。累计无法测量且不能判定为右删失的时长。
+BL,碰撞时间 TTC,全程删失 · 秒,s,录入,exposure.csv,full / censored_s,含接触期间。累计 5 秒预测窗内无交叠的右删失时长。
+BM,碰撞时间 TTC,全程最小 · TTC，秒,s,录入,exposure.csv,full / min_measured_s,含接触期间。取实测有限值的最小值，无有限值留空。
+BN,碰撞时间 TTC,首碰前有效 · 秒,s,录入,exposure.csv,before_first_contact / valid_s,无碰撞场景采用全程。按 run 行累计有效时长，包括右删失。
+BO,碰撞时间 TTC,首碰前低值 · 秒,s,录入,exposure.csv,before_first_contact / below_s,无碰撞场景采用全程。累计 TTC 严格小于 1.5 秒的有效时长。
+BP,碰撞时间 TTC,首碰前未知 · 秒,s,录入,exposure.csv,before_first_contact / unknown_s,无碰撞场景采用全程。累计无法测量且不能判定为右删失的时长。
+BQ,碰撞时间 TTC,首碰前删失 · 秒,s,录入,exposure.csv,before_first_contact / censored_s,无碰撞场景采用全程。累计 5 秒预测窗内无交叠的右删失时长。
+BR,碰撞时间 TTC,首碰前最小 · TTC，秒,s,录入,exposure.csv,before_first_contact / min_measured_s,无碰撞场景采用全程。取实测有限值的最小值，无有限值留空。
+BS,碰撞时间 TTC,非接触有效 · 秒,s,录入,exposure.csv,outside_contact / valid_s,排除接触中时段。按 run 行累计有效时长，包括右删失。
+BT,碰撞时间 TTC,非接触低值 · 秒,s,录入,exposure.csv,outside_contact / below_s,排除接触中时段。累计 TTC 严格小于 1.5 秒的有效时长。
+BU,碰撞时间 TTC,非接触未知 · 秒,s,录入,exposure.csv,outside_contact / unknown_s,排除接触中时段。累计无法测量且不能判定为右删失的时长。
+BV,碰撞时间 TTC,非接触删失 · 秒,s,录入,exposure.csv,outside_contact / censored_s,排除接触中时段。累计 5 秒预测窗内无交叠的右删失时长。
+BW,碰撞时间 TTC,非接触最小 · TTC，秒,s,录入,exposure.csv,outside_contact / min_measured_s,排除接触中时段。取实测有限值的最小值，无有限值留空。
+BX,碰撞时间 TTC,接触中有效 · 秒,s,录入,exposure.csv,during_contact / valid_s,仅作接触诊断。按 run 行累计有效时长，包括右删失。
+BY,碰撞时间 TTC,接触中低值 · 秒,s,录入,exposure.csv,during_contact / below_s,仅作接触诊断。累计 TTC 严格小于 1.5 秒的有效时长。
+BZ,碰撞时间 TTC,接触中未知 · 秒,s,录入,exposure.csv,during_contact / unknown_s,仅作接触诊断。累计无法测量且不能判定为右删失的时长。
+CA,碰撞时间 TTC,接触中删失 · 秒,s,录入,exposure.csv,during_contact / censored_s,仅作接触诊断。累计 5 秒预测窗内无交叠的右删失时长。
+CB,碰撞时间 TTC,接触中最小 · TTC，秒,s,录入,exposure.csv,during_contact / min_measured_s,仅作接触诊断。取实测有限值的最小值，无有限值留空。
+CC,碰撞时间 TTC,低 TTC · 场景数,场,录入,exposure.csv,full / below_any,至少一次低值的场景数。分开保留实际有观测的场景数。
+CD,碰撞时间 TTC,TTC 有效 · 场景数,场,录入,exposure.csv,full / valid_s > 0,有效时长大于零的场景数。
+CE,冲突后时间 PET,参考 PET · 机会数,次,录入,exposure.csv,pet_opportunities,参考路径的有效候选机会总数。用全程字段，未知单列。
+CF,冲突后时间 PET,参考 PET · 可测数,次,录入,exposure.csv,pet_measurable,参考路径的双方通过且可测的机会数。用全程字段，未知单列。
+CG,冲突后时间 PET,参考 PET · 删失数,次,录入,exposure.csv,pet_censored,参考路径的越过观测边界的机会数。用全程字段，未知单列。
+CH,冲突后时间 PET,参考 PET · 重叠数,次,录入,exposure.csv,pet_overlap,参考路径的占用存在重叠的机会数。用全程字段，未知单列。
+CI,冲突后时间 PET,参考 PET · 缺测数,次,录入,exposure.csv,pet_coverage_gap,参考路径的覆盖有缺口的机会数。用全程字段，未知单列。
+CJ,冲突后时间 PET,参考 PET · 最小秒数,s,录入,exposure.csv,pet_min_s,参考路径可测 PET 的最小值，无有效机会留空。
+CK,冲突后时间 PET,参考 PET · 平均秒数,s,录入,exposure.csv,pet_mean_s,参考路径全部可测机会的均值，按可测机会数加权。
+CL,冲突后时间 PET,执行 PET · 机会数,次,录入,exposure.csv,executed_pet_opportunities,执行路径的有效候选机会总数。用全程字段，未知单列。
+CM,冲突后时间 PET,执行 PET · 可测数,次,录入,exposure.csv,executed_pet_measurable,执行路径的双方通过且可测的机会数。用全程字段，未知单列。
+CN,冲突后时间 PET,执行 PET · 删失数,次,录入,exposure.csv,executed_pet_censored,执行路径的越过观测边界的机会数。用全程字段，未知单列。
+CO,冲突后时间 PET,执行 PET · 重叠数,次,录入,exposure.csv,executed_pet_overlap,执行路径的占用存在重叠的机会数。用全程字段，未知单列。
+CP,冲突后时间 PET,执行 PET · 缺测数,次,录入,exposure.csv,executed_pet_coverage_gap,执行路径的覆盖有缺口的机会数。用全程字段，未知单列。
+CQ,冲突后时间 PET,执行 PET · 最小秒数,s,录入,exposure.csv,executed_pet_min_s,执行路径可测 PET 的最小值，无有效机会留空。
+CR,冲突后时间 PET,执行 PET · 平均秒数,s,录入,exposure.csv,executed_pet_mean_s,执行路径全部可测机会的均值，按可测机会数加权。
+CS,通行与规则,沿线净进度 · 米 / 场,m,录入,runs.csv,net_progress_m,车盒中心沿记录路线的投影终点减起点，再按场景平均。
+CT,通行与规则,参考净进度 · 米 / 场,m,录入,runs.csv,reference_net_m,同步参考路线净进度的场景均值。
+CU,通行与规则,平均车速 · m/s,m/s,录入,runs.csv,speed_mean_mps,先逐场求平均速度，再等权平均。
+CV,通行与规则,最高车速 · m/s,m/s,录入,runs.csv,speed_max_mps,所有有效场景内实测车速的最大值。
+CW,通行与规则,停车时长 · 总秒数,s,录入,runs.csv,stop_s,速度不高于 0.2 m/s 的时长之和。
+CX,通行与规则,停车段 · 总次数,次,录入,runs.csv,stop_episodes,全程连续停车段数，包含可能右删失的停车。
+CY,通行与规则,重新移动 · 总次数,次,录入,runs.csv,restart_count,停车后观察到重新移动的次数，与合法放行后重启分开。
+CZ,通行与规则,原生逆向 · 总秒数,s,录入,runs.csv,native_wrong_lane_s,仅累计原生 wrong_lane 可观测时间，缺少车道证据时注明。
+DA,通行与规则,STOP 可评 · 数量,个,录入,机会与覆盖汇总,stop_eligible_n,仅计前缘越线且进路速度观测充分的机会。 证据不足时留空并说明。
+DB,通行与规则,STOP 未停 · 数量,个,录入,机会与覆盖汇总,stop_miss_n,可评 STOP 机会中未达到停车阈值的次数，作采样诊断。 证据不足时留空并说明。
+DC,通行与规则,放行可评 · 数量,个,录入,机会与覆盖汇总,release_eligible_n,路权与放行时间明确且后续观测充分的机会。 证据不足时留空并说明。
+DD,通行与规则,放行后重启 · 数量,个,录入,机会与覆盖汇总,release_restart_n,在协议规定时间内恢复通行的可评放行次数。 证据不足时留空并说明。
+DE,通行与规则,任务可评 · 数量,个,录入,机会与覆盖汇总,task_valid_n,具有可信终点与成功判据的场景数。 证据不足时留空并说明。
+DF,通行与规则,任务达成 · 数量,个,录入,机会与覆盖汇总,task_success_n,按已验收判据达成任务的场景数。 证据不足时留空并说明。
+DG,通行与规则,缺测、删失与 · 规则覆盖说明,文本,录入,coverage.csv,coverage_notes,注明缺少路权、灯相、道路语义或合法限速的场景范围。保留原始覆盖表。
+DH,舒适性,纵向加速度 · RMS，m/s²,m/s²,录入,runs.csv,a_lon_mps2_rms,各场纵向加速度均方根的场景均值。
+DI,舒适性,纵向加速度 · 峰值，m/s²,m/s²,录入,runs.csv,a_lon_mps2_peak_abs,各场纵向加速度绝对峰值中的最大值。
+DJ,舒适性,横向加速度 · RMS，m/s²,m/s²,录入,runs.csv,a_lat_mps2_rms,各场横向加速度均方根的场景均值。
+DK,舒适性,横向加速度 · 峰值，m/s²,m/s²,录入,runs.csv,a_lat_mps2_peak_abs,各场横向加速度绝对峰值中的最大值。
+DL,舒适性,纵向 jerk · RMS，m/s³,m/s³,录入,runs.csv,jerk_lon_mps3_rms,各场纵向 jerk均方根的场景均值。
+DM,舒适性,纵向 jerk · 峰值，m/s³,m/s³,录入,runs.csv,jerk_lon_mps3_peak_abs,各场纵向 jerk绝对峰值中的最大值。
+DN,舒适性,横向 jerk · RMS，m/s³,m/s³,录入,runs.csv,jerk_lat_mps3_rms,各场横向 jerk均方根的场景均值。
+DO,舒适性,横向 jerk · 峰值，m/s³,m/s³,录入,runs.csv,jerk_lat_mps3_peak_abs,各场横向 jerk绝对峰值中的最大值。
+DP,舒适性,偏航角速度 · RMS，rad/s,rad/s,录入,runs.csv,yaw_rate_radps_rms,各场偏航角速度均方根的场景均值。
+DQ,舒适性,偏航角速度 · 峰值，rad/s,rad/s,录入,runs.csv,yaw_rate_radps_peak_abs,各场偏航角速度绝对峰值中的最大值。
+DR,舒适性,急刹段 · 总次数,次,录入,runs.csv,hard_brakes,纵向加速度不高于 −4 m/s² 的连续区段数之和。
+DS,舒适性,急刹持续 · 总秒数,s,录入,runs.csv,hard_brake_s,急刹持续秒数总和。
+DT,舒适性,峰值减速 · m/s²,m/s²,录入,runs.csv,peak_decel_mps2,沿用原始峰值减速字段，取全组最大减速幅度。
+DU,跟踪与控制,首步位置误差 · m,m,录入,runs.csv,first_step_error_m,下一步计划位置与实际车盒中心的 XY 误差。 取场景等权均值。
+DV,跟踪与控制,单场 P95 均值 · m,m,录入,runs.csv,first_step_xy_p95_m,先逐场取位置误差 P95。 取场景等权均值。
+DW,跟踪与控制,首步横向 RMS · m,m,录入,runs.csv,first_step_lateral_rms_m,逐场首步横向误差均方根。 取场景等权均值。
+DX,跟踪与控制,首步速度 RMS · m/s,m/s,录入,runs.csv,first_step_speed_rms_mps,逐场首步速度误差均方根。 取场景等权均值。
+DY,跟踪与控制,转向指令 RMS · 原单位,原单位,录入,runs.csv,steering_command_rms,逐场转向指令均方根。 取场景等权均值。
+DZ,跟踪与控制,纵向指令 RMS · 原单位,原单位,录入,runs.csv,longitudinal_command_rms,逐场纵向控制指令均方根。 取场景等权均值。
+EA,跟踪与控制,有效决策 · 总次数,次,录入,runs.csv,decisions,按运行记录求和，有效决策只统计已接受的闭环。
+EB,跟踪与控制,控制步 · 总次数,次,录入,runs.csv,controls,按运行记录求和，控制步只统计已接受的闭环。
+EC,跟踪与控制,求解失败步 · 总次数,次,录入,runs.csv,solver_failed_steps,按运行记录求和，求解失败步只统计已接受的闭环。
+ED,跟踪与控制,状态修正 · 总次数,次,录入,runs.csv,coerced_states,按运行记录求和，状态修正只统计已接受的闭环。
+EE,跟踪与控制,索引并列 · 总次数,次,录入,runs.csv,index_ties,按运行记录求和，索引并列只统计已接受的闭环。
+EF,同时间轨迹误差,1 秒 · 全部起点,个,录入,matched_windows.csv,1 s / all_n,预测时域为 1 秒且可评的全部起点数之和。
+EG,同时间轨迹误差,1 秒 · 匹配起点,个,录入,matched_windows.csv,1 s / matched_n,匹配至共同起点集合的起点数之和。保留被排除的起点。
+EH,同时间轨迹误差,1 秒 · ADE，米,m,录入,matched_windows.csv,1 s / matched_ADE_m,在同一组匹配起点上计算 1 秒 ADE，场景内平均后对有效场景等权。
+EI,同时间轨迹误差,1 秒 · FDE，米,m,录入,matched_windows.csv,1 s / matched_FDE_m,在同一组匹配起点上计算 1 秒 FDE，场景内平均后对有效场景等权。
+EJ,同时间轨迹误差,2 秒 · 全部起点,个,录入,matched_windows.csv,2 s / all_n,预测时域为 2 秒且可评的全部起点数之和。
+EK,同时间轨迹误差,2 秒 · 匹配起点,个,录入,matched_windows.csv,2 s / matched_n,匹配至共同起点集合的起点数之和。保留被排除的起点。
+EL,同时间轨迹误差,2 秒 · ADE，米,m,录入,matched_windows.csv,2 s / matched_ADE_m,在同一组匹配起点上计算 2 秒 ADE，场景内平均后对有效场景等权。
+EM,同时间轨迹误差,2 秒 · FDE，米,m,录入,matched_windows.csv,2 s / matched_FDE_m,在同一组匹配起点上计算 2 秒 FDE，场景内平均后对有效场景等权。
+EN,同时间轨迹误差,3 秒 · 全部起点,个,录入,matched_windows.csv,3 s / all_n,预测时域为 3 秒且可评的全部起点数之和。
+EO,同时间轨迹误差,3 秒 · 匹配起点,个,录入,matched_windows.csv,3 s / matched_n,匹配至共同起点集合的起点数之和。保留被排除的起点。
+EP,同时间轨迹误差,3 秒 · ADE，米,m,录入,matched_windows.csv,3 s / matched_ADE_m,在同一组匹配起点上计算 3 秒 ADE，场景内平均后对有效场景等权。
+EQ,同时间轨迹误差,3 秒 · FDE，米,m,录入,matched_windows.csv,3 s / matched_FDE_m,在同一组匹配起点上计算 3 秒 FDE，场景内平均后对有效场景等权。
+ER,同时间轨迹误差,6.4 秒 · 全部起点,个,录入,matched_windows.csv,6.4 s / all_n,预测时域为 6.4 秒且可评的全部起点数之和。
+ES,同时间轨迹误差,6.4 秒 · 匹配起点,个,录入,matched_windows.csv,6.4 s / matched_n,匹配至共同起点集合的起点数之和。保留被排除的起点。
+ET,同时间轨迹误差,6.4 秒 · ADE，米,m,录入,matched_windows.csv,6.4 s / matched_ADE_m,在同一组匹配起点上计算 6.4 秒 ADE，场景内平均后对有效场景等权。
+EU,同时间轨迹误差,6.4 秒 · FDE，米,m,录入,matched_windows.csv,6.4 s / matched_FDE_m,在同一组匹配起点上计算 6.4 秒 FDE，场景内平均后对有效场景等权。
+EV,同时间轨迹误差,共同起点 · 偏差，米,m,录入,matched_windows.csv,6.4 s / matched_t0_mean_m,6.4 秒匹配集合的起点位置偏差，按场景等权。
+EW,同时间轨迹误差,6.4 秒位移 · ADE，米,m,录入,matched_windows.csv,6.4 s / matched_displacement_ADE_m,相对各自起点的位移 ADE，取匹配窗内各场均值的平均。
+EX,同时间轨迹误差,6.4 秒位移 · FDE，米,m,录入,matched_windows.csv,6.4 s / matched_displacement_FDE_m,相对各自起点的位移 FDE，取匹配窗内各场均值的平均。
+EY,在线系统成本,成本审核 · 人工确认,文本,录入,配置与资源汇总,cost_qc,核实硬件、精度、预热、计时边界、并发负载、显存采样与时间记录。
+EZ,在线系统成本,GPU 型号 · 实测配置,文本,录入,配置与资源汇总,gpu_model,实际测试硬件型号与显存，不依据计划设备预填。
+FA,在线系统成本,GPU 数 · 实测并行,张,录入,配置与资源汇总,gpu_count,该系统单次推理占用的设备数量。
+FB,在线系统成本,精度 · 实测,文本,录入,配置与资源汇总,precision,描述全部在线模块的推理精度。
+FC,在线系统成本,隔离与并发 · 运行条件,文本,录入,配置与资源汇总,gpu_isolation,记录 GPU 独占、并行实例、并发场景和计时边界说明。
+FD,在线系统成本,在线总参数 · 十亿,B,录入,配置与资源汇总,online_params_B,推理时加载的全部唯一参数，含冻结模块。共享权重只计一次，按十亿为单位。
+FE,在线系统成本,新增可训练 · 参数，十亿,B,录入,配置与资源汇总,added_trainable_B,当前方法相对冻结生成器的可训练参数数。未训练新模块时可填零。
+FF,在线系统成本,模型峰值 · GiB,GiB,录入,配置与资源汇总,model_peak_GiB,相同采样边界下各在线模型进程的同时显存峰值，注明跨卡统计口径。
+FG,在线系统成本,整机峰值 · GiB,GiB,录入,配置与资源汇总,gpu_used_peak_MiB,含仿真与渲染的设备显存同时峰值，MiB 除以 1024。多卡按时刻汇总。
+FH,在线系统成本,计时样本 · 决策数,步,录入,配置与资源汇总,driver_rpc_ms_n,汇总原始有效驾驶 RPC 请求，剔除预热。与有效决策有差异需说明。
+FI,在线系统成本,超过 100 ms · 决策数,步,录入,配置与资源汇总,driver_rpc_over100_n,实测驾驶 RPC 严格超过 100 ms 的有效步数。由原始时延计数。
+FJ,在线系统成本,规划 均值 · 毫秒,ms,录入,计时原始记录,driver_rpc_ms_mean,合并各场预热后的逐步驾驶 RPC 耗时，求均值。不得平均各场分位数。
+FK,在线系统成本,规划 P50 · 毫秒,ms,录入,计时原始记录,driver_rpc_ms_p50,合并各场预热后的逐步驾驶 RPC 耗时，求P50。不得平均各场分位数。
+FL,在线系统成本,规划 P95 · 毫秒,ms,录入,计时原始记录,driver_rpc_ms_p95,合并各场预热后的逐步驾驶 RPC 耗时，求P95。不得平均各场分位数。
+FM,在线系统成本,规划 P99 · 毫秒,ms,录入,计时原始记录,driver_rpc_ms_p99,合并各场预热后的逐步驾驶 RPC 耗时，求P99。不得平均各场分位数。
+FN,在线系统成本,模型 SDK · P95，毫秒,ms,录入,计时原始记录,model_ms_p95,合并全组原始样本后取 模型 SDK 的 P95。嵌套计时不可相加。
+FO,在线系统成本,GPU 内核 · P95，毫秒,ms,录入,计时原始记录,gpu_ms_p95,合并全组原始样本后取 GPU 内核 的 P95。嵌套计时不可相加。
+FP,在线系统成本,控制 RPC · P95，毫秒,ms,录入,计时原始记录,controller_rpc_ms_p95,合并全组原始样本后取 控制 RPC 的 P95。嵌套计时不可相加。
+FQ,在线系统成本,驾驶服务 · P95，毫秒,ms,录入,计时原始记录,driver_service_ms_p95,合并全组原始样本后取 驾驶服务 的 P95。嵌套计时不可相加。
+FR,在线系统成本,额外编码 · 均值，毫秒,ms,录入,分段计时,enc_ms_mean,对额外编码独立打点后报告每步均值。没有该阶段或未计时则留空。
+FS,在线系统成本,世界预测 · 均值，毫秒,ms,录入,分段计时,pred_ms_mean,对世界预测独立打点后报告每步均值。没有该阶段或未计时则留空。
+FT,在线系统成本,BEV 解码 · 均值，毫秒,ms,录入,分段计时,decode_ms_mean,对BEV 解码独立打点后报告每步均值。没有该阶段或未计时则留空。
+FU,在线系统成本,候选评分 · 均值，毫秒,ms,录入,分段计时,rank_ms_mean,对候选评分独立打点后报告每步均值。没有该阶段或未计时则留空。
+FV,在线系统成本,调速优化 · 均值，毫秒,ms,录入,分段计时,opt_ms_mean,对调速优化独立打点后报告每步均值。没有该阶段或未计时则留空。
+FW,在线系统成本,RPC 超时 · 总次数,次,录入,resources.csv,driver / controller_rpc_timeouts,驾驶与控制 RPC 的超时次数总和，保留两类原始明细。
+FX,在线系统成本,RPC 错误 · 总次数,次,录入,resources.csv,driver / controller_rpc_errors,驾驶与控制 RPC 的错误次数总和，保留两类原始明细。
+FY,在线系统成本,RPC 回退 · 总次数,次,录入,resources.csv,driver / controller_rpc_fallbacks,驾驶与控制 RPC 的回退次数总和，保留两类原始明细。
+FZ,在线系统成本,场景耗时 · 秒 / 场,s,录入,配置与资源汇总,launcher_wall_s,正式有效运行的 launcher_wall_s 均值，单场计时边界需一致。
+GA,在线系统成本,实际墙钟 · 小时,h,录入,配置与资源汇总,elapsed_h,按批次记录实际经过时间，注明下载、重试和并发。并行任务时长不可直接相加。
+GB,在线系统成本,GPU 总时 · 卡时,GPU·h,录入,配置与资源汇总,allocated_gpu_h,按各设备实际分配时间累计，标明技术重试是否纳入。
+GC,在线系统成本,结果占用 · GiB,GiB,录入,配置与资源汇总,run_allocated_bytes,正式运行结果的实际分配空间之和，排除共享 USDZ 缓存，字节除以 2³⁰。
+GD,在线系统成本,缓存新增 · GiB,GiB,录入,配置与资源汇总,new_cache_logical_bytes,本组新写入的 USDZ 缓存，已有缓存不重复计入。
+GE,复现实验,每步候选 · 实际条数,条,录入,配置与清单,K,A–I 按计划为 6。J、K 用实际原生配置。动态数量按备注说明。
+GF,复现实验,相机数 · 实际,台,录入,配置与清单,camera_count,记录实际使用的相机数与相机组合。
+GG,复现实验,每次输入 · 图像数,张,录入,配置与清单,input_images_per_step,每次推理的实际图像数。若动态变化，记录范围。
+GH,复现实验,历史帧与导航,文本,录入,配置与清单,observation_config,写明时间跨度、采样频率、导航来源、相机布局及传感器差异。
+GI,复现实验,采样与选择器,文本,录入,配置与清单,strategy,实际采样策略、候选顺序、选择器和优化预算。
+GJ,复现实验,模型与权重修订,文本,录入,配置与清单,model_revision,模型名字、各在线模块权重版本或对应清单索引。
+GK,复现实验,代码提交,文本,录入,配置与清单,code_revision,驱动、模拟器、评价与分析代码的版本清单。
+GL,复现实验,评价协议指纹,文本,录入,配置与清单,protocol_id,共同评价条件的唯一版本或哈希，含时钟、场景、交通、控制器与评估器。
+GM,复现实验,场景清单指纹,文本,录入,配置与清单,manifest_id,441 个场景与资产、版本、起点、重复号的清单摘要。
+GN,复现实验,异常与补充说明,文本,录入,配置与清单,notes,包括缺测原因、额外监督、重试、硬件差异、版本偏离和逐场分析路径。
+GO,自动计算,官方窗 · 公里 / 事件,km / 次,自动,工作簿,按本表计算,计分里程总米数除以 1000，再除以有责或驶离并集数。仅作 441 内诊断。
+GP,自动计算,接触事件 · 次 / 千公里,次 / 千公里,自动,工作簿,按本表计算,全程接触事件数除以全程公里数，再乘 1000。
+GQ,自动计算,逐对象接触 · 次 / 千公里,次 / 千公里,自动,工作簿,按本表计算,全程逐对象接触事件数除以全程公里数，再乘 1000。
+GR,自动计算,急刹段 · 次 / 百公里,次 / 百公里,自动,工作簿,按本表计算,急刹段数除以全程公里数，再乘 100。
+GS,自动计算,全程低 TTC · 时长占比,% 整体,自动,工作簿,按本表计算,全程低 TTC 秒数除以同阶段有效秒数。
+GT,自动计算,首碰前低 TTC · 时长占比,% 整体,自动,工作簿,按本表计算,首碰前低 TTC 秒数除以同阶段有效秒数。
+GU,自动计算,非接触低 TTC · 时长占比,% 整体,自动,工作簿,按本表计算,非接触低 TTC 秒数除以同阶段有效秒数。
+GV,自动计算,接触中低 TTC · 时长占比,% 整体,自动,工作簿,按本表计算,接触中低 TTC 秒数除以同阶段有效秒数。
+GW,自动计算,TTC 有效 · 场景覆盖,% 整体,自动,工作簿,按本表计算,有有效 TTC 的场景数除以全程有效场景数。
+GX,自动计算,低 TTC · 场景占比,% 整体,自动,工作簿,按本表计算,发生低 TTC 的场景数除以有有效 TTC 的场景数。
+GY,自动计算,参考 PET · 可测比例,% 整体,自动,工作簿,按本表计算,参考路径可测机会数除以对应机会数。
+GZ,自动计算,执行 PET · 可测比例,% 整体,自动,工作簿,按本表计算,执行路径可测机会数除以对应机会数。
+HA,自动计算,STOP 未停 · 机会占比,% 整体,自动,工作簿,按本表计算,可评 STOP 机会中未达到停车阈值的比例。
+HB,自动计算,放行后 · 重启率,% 整体,自动,工作簿,按本表计算,可评放行机会中在规定时间内重启的比例。
+HC,自动计算,任务 · 达成率,% 整体,自动,工作簿,按本表计算,达成任务数除以任务可评场景数。
+HD,自动计算,停车 · 时长占比,% 整体,自动,工作簿,按本表计算,全程停车时长除以全程实际观测时长。
+HE,自动计算,求解失败 · 步数占比,% 整体,自动,工作簿,按本表计算,求解失败步数除以控制步数。
+HF,自动计算,规划超时 · 超过 100 ms,% 整体,自动,工作簿,按本表计算,驾驶 RPC 超过 100 ms 的步数除以有效计时步数。
+HG,全程占比复核,碰撞 · 已观测占比,% 整体,自动,工作簿,按本表计算,在已观测全程场景中计算碰撞占比。主表左侧仅显示通过整组核验的结果。
+HH,全程占比复核,有责碰撞 · 已观测占比,% 整体,自动,工作簿,按本表计算,在已观测全程场景中计算有责碰撞占比。主表左侧仅显示通过整组核验的结果。
+HI,全程占比复核,驶离道路 · 已观测占比,% 整体,自动,工作簿,按本表计算,在已观测全程场景中计算驶离道路占比。主表左侧仅显示通过整组核验的结果。
+HJ,全程占比复核,有责或驶离 · 已观测占比,% 整体,自动,工作簿,按本表计算,在已观测全程场景中计算有责或驶离占比。主表左侧仅显示通过整组核验的结果。

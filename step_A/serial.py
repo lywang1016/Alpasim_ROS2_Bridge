@@ -4,23 +4,26 @@ import csv
 import fcntl
 import json
 import os
-from pathlib import Path
 import statistics
 import time
 import uuid
 from contextlib import contextmanager
-from a_pilot.common import digest, readj, require, one, savej
-from experiment import ROOT, inventory, pin, fingerprint, PHASES, smoke
+from pathlib import Path
+
+from a_pilot.common import digest, one, readj, require, savej
+from acceptance import scoring_rows, verified_score
+from experiment import PHASES, ROOT, fingerprint, inventory, pin, smoke
 from tools.check_storage import inspect
 
 
 def gate(job):
     status = readj(job / "qc/gate.json")
     require(
-        status["passed"]
-        and not status["failed"]
+        status["passed"] is True
+        and status["failed"] == []
+        and status["report"] == "report"
         and status["review_sha256"] == digest(job / status["report"] / "summary.json"),
-        "Verify prior attempt before continuing",
+        "QC gate failed or report digest differs",
     )
 
 
@@ -88,9 +91,15 @@ def files(job, sync=False):
 
 
 def verify(job, task, software=None, receipt=None):
+    require(not (job / "failure.json").exists(), "Technical failure recorded for this attempt")
     gate(job)
     record = readj(job / "attempt.json")
-    require(record["task"] == task and job.name == record["attempt"], "Attempt identity drift")
+    require(
+        task["key"] == pin(task["identity"])
+        and record["task"] == task
+        and job.name == record["attempt"],
+        "Attempt identity drift",
+    )
     if software is not None:
         require(software == record["software"], "Software/device mismatch. Review before reuse")
     if receipt is None:
@@ -104,13 +113,17 @@ def verify(job, task, software=None, receipt=None):
     )
     expected = readj(job / "manifest.json")
     require(
+        receipt["files"] == len(expected)
+        and receipt["bytes"] == sum(x.get("bytes", 0) for x in expected.values()),
+        "Completion totals differ from manifest",
+    )
+    require(
         files(job) == expected,
         "Stored file size, hash or link mismatch. Preserve and inspect accepted attempt",
     )
     result = readj(job / "evaluation.json")
     require(
         result["scene_id"] == task["scene"]["scene_id"]
-        and result["native_status"] == "pass"
         and result["gate_sha256"] == digest(job / "qc/gate.json"),
         "Evaluation identity or gate differs",
     )
@@ -127,8 +140,14 @@ def verify(job, task, software=None, receipt=None):
         and result["asl_sha256"] == expected[str(asl.relative_to(job))]["sha256"],
         "Wrong native source",
     )
+    parquet = str(asl.with_name("metrics.parquet").relative_to(job))
     for k in (
         "native/aggregate/results-summary.json",
+        "aggregation/results-summary.json",
+        "report/sources.json",
+        "report/official-original.json",
+        "report/windows.csv",
+        "launch.json",
         "setup/verified.json",
         "setup/containers.json",
         "trace/evidence.json",
@@ -137,13 +156,53 @@ def verify(job, task, software=None, receipt=None):
         "qc/visibility.npz",
         "tables/runs.csv",
         "tables/resources.csv",
-        str(asl.with_name("metrics.parquet").relative_to(job)),
+        parquet,
     ):
-        require(expected[k]["bytes"] > 0, "Missing data: " + k)
+        require(k in expected and expected[k].get("bytes", 0) > 0, "Missing data: " + k)
+    launch = readj(job / "launch.json")
+    require(type(launch["exit_code"]) is int and launch["exit_code"] == 0, "Native launch failed")
+    sources = readj(job / "report/sources.json")
+    require(
+        sources["asl"]["sha256"] == result["asl_sha256"]
+        and sources["parquet"]["sha256"] == expected[parquet]["sha256"]
+        and sources["summary"]["sha256"]
+        == expected["native/aggregate/results-summary.json"]["sha256"]
+        == expected["report/official-original.json"]["sha256"],
+        "Native source digest differs from evaluation",
+    )
+    for name, sha in sources["trace_sha256"].items():
+        require(
+            expected.get("trace/" + name, {}).get("sha256") == sha,
+            "Missing or changed trace: " + name,
+        )
+    for name, source in sources.items():
+        if name.startswith("run_file/"):
+            path = "native/" + name.removeprefix("run_file/")
+            require(
+                path in expected and expected[path].get("sha256") == source["sha256"],
+                "Missing or changed native input: " + path,
+            )
+    original = readj(job / "native/aggregate/results-summary.json")
+    evidence = verified_score(
+        original,
+        readj(job / "aggregation/results-summary.json"),
+        readj(job / "report/summary.json")["score"],
+        result["run_uuid"],
+        scoring_rows(job / "report"),
+    )
+    require(
+        original["rollouts"][0]["scene_key"]
+        == asl.parent.parent.name
+        == task["identity"]["scene_id"] + "@t0=" + task["identity"]["start"]
+        and pin(evidence) == pin({k: result[k] for k in evidence}),
+        "Evaluation score, identity or driving outcome differs from evidence",
+    )
     trace = [k for k in expected if k.startswith("trace/sdk_") and k.endswith(".npz")]
     n = result["decisions"]
     require(
-        n > 0
+        type(n) is int
+        and n > 0
+        and n == launch["expected_driven_steps"]
         and len(trace) == n == result["selected"] == result["rng"]
         and result["links"] == 22 * n
         and result["candidates"] == 6 * n
@@ -154,9 +213,11 @@ def verify(job, task, software=None, receipt=None):
     asset = Path(meta["cache"])
     require(
         meta["clip"] == result["scene_id"]
+        and meta["expected"] == n
+        and launch["asset"]["sha256"] == meta["asset_sha256"]
         and meta["common"] == task["identity"]["protocol"]
         and meta["replicate_id"] == task["identity"]["replicate_id"]
-        and asset.stem == task["scene"]["uuid"]
+        and asset.stem == task["scene"]["uuid"] == task["identity"]["asset_uuid"]
         and digest(asset) == meta["asset_sha256"],
         "Asset/protocol mismatch",
     )
@@ -165,6 +226,8 @@ def verify(job, task, software=None, receipt=None):
 
 def publish(job, task, guard):
     guard()
+    require(not any(job.parent.glob("attempt-*/complete.json")), "Duplicate completion")
+    require(not (job / "failure.json").exists(), "Technical failure recorded for this attempt")
     listing = files(job, sync=True)
     savej(job / "manifest.json", listing)
     result = readj(job / "evaluation.json")
@@ -345,6 +408,9 @@ def attempt(data, health, task, plan_hash, guard, fetch):
             json.dumps(
                 dict(
                     score=result["score"],
+                    native_status=result["native_status"],
+                    passed=result["passed"],
+                    failure_reason=result["failure_reason"],
                     score_frames=result["score_frames"],
                     gate="PASS",
                     decisions=result["decisions"],
@@ -387,7 +453,9 @@ def dispatch(data, health, command, tasks, phase, plan_hash, fetch):
         else:
             samples = [smoke(s) for s in inventory()[2]]
             smokes, _ = scan(archive, samples, health["software"])
-            require(len(smokes) == 2, "Both development releases must pass with this environment")
+            require(
+                len(smokes) == 2, "Both development releases require verified technical receipts"
+            )
             status = progress(archive, tasks, phase, health["software"])
             require(status["prior_missing"] == 0, "Complete preceding phase first")
             queue = [t for t in tasks if t["phase"] == phase and t["key"] in status["pending_keys"]]

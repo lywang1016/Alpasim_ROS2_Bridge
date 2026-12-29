@@ -34,7 +34,8 @@ def interval(rows, field):
 
 
 def evaluate_official(long_rows, summary, cfg, expected_steps=None):
-    require(summary.get("n_failed_rollouts", 0) == 0, "Technical failure in official run")
+    failed = summary.get("n_failed_rollouts")
+    require(type(failed) is int and failed == 0, "Technical failure or invalid n_failed_rollouts")
     r = one(summary["rollouts"], "native rollout")
     require(r.get("score_metrics") and finite(r.get("score")), "No scored native rollout")
     spec = cfg["scene_score"]

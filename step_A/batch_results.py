@@ -8,9 +8,11 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
+
 from a_pilot.common import digest, readj, require, table
 from a_pilot.qc_restore import read_csv
 from a_pilot.telemetry import latency, records
+from acceptance import FAILURES, scored_rollout
 
 TTCKEYS = ("full", "before_first_contact", "outside_contact", "during_contact")
 
@@ -192,6 +194,7 @@ class Completed:
         self.gate = readj(self.qc / "gate.json")
         self.review = result / self.gate["report"]
         self.s = readj(self.review / "summary.json")
+        self.native = scored_rollout(readj(self.review / "official-original.json"))
         self.raw = readj(self.review / "evidence.json")
         self.verify = readj(self.job / "setup/verified.json")
         self.rec = readj(self.qc / "recovery.json")
@@ -220,13 +223,8 @@ class Completed:
         m = s["motion"]
         t = s["timing"]
         components = score["native_components"]
-        issues = [
-            "score_" + k
-            for k in ("collision_at_fault", "offroad", "left_corridor_laterally")
-            if components[k]
-        ]
-        issues.extend("full_" + k for k in ("fault", "offroad") if d["rollout"][k])
-        if issues:
+        issues = ["score_" + k for k in FAILURES if components[k]]
+        if not self.native["passed"]:
             state = "有效驾驶失败"
         elif score["official_U"] == 0:
             state = "有效零进度分"
@@ -238,6 +236,10 @@ class Completed:
             scene_type=self.scene_type,
             basis="实测与复算",
             status=state,
+            native_status=self.native["status"],
+            passed=self.native["passed"],
+            failure_reason=self.native["failure_reason"],
+            full_events="|".join(k for k in ("collision", "fault", "offroad") if d["rollout"][k]),
             technical_failure=False,
             attempted_rollout=True,
             adapter_sha=readj(self.job / "launch.json")["adapter_sha256"][:16],

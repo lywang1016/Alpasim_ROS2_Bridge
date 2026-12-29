@@ -1,0 +1,165 @@
+"""AE01.1 immutable dispatch contract. Preview and executor consume the same rows."""
+
+import csv
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path[:0] = [str(ROOT / "step_A"), str(ROOT)]
+import verify_release as contract
+from a_pilot.common import digest, readj, require
+from experiment import COMMON, LOCK, pin
+
+from step_D.online_de05.protocol import MODE
+
+SPEC, FORMAL, COLUMNS = contract.reference()
+ACCESS = {
+    "A": "原生 Edge 图像历史及 RECORDED 导航",
+    "B": "当前及历史 21 帧恒速度外推",
+    "C": "未来真值",
+    "D": "当前及历史 21 帧恒速度外推",
+    "E": "未来真值",
+}
+DEV = ROOT / "step_A/manifests/smoke_dev.csv"
+SMOKE = contract.as_csv(DEV.read_bytes())
+NATIVE = ROOT / "step_A/config/reference.lock.json"
+METHODS = SPEC["groups"]
+PROTOCOL = dict(
+    schema=SPEC["schema"],
+    native=SPEC["native_commit"],
+    sdk=SPEC["model_sdk_commit"],
+    sensor=COMMON["capture"],
+    hook=COMMON["hooks"],
+    model=SPEC["model_revision"],
+    configs=COMMON["configs"],
+    dt_us=100000,
+    warmup_us=2200000,
+    max_steps=199,
+    horizon=64,
+    K=6,
+    seed="nonzero scene SHA32 (same across groups)",
+    selector=SPEC["native_selector"],
+    cutoff="clock_for; inclusive t*, last issued t*-dt",
+    traffic="RECORDED + skip",
+    fields=SPEC["fields_sha256"],
+    score="0fceec9 scene_score; no safety buffer",
+    repeats=1,
+)
+PROTOCOL_ID = pin(PROTOCOL)
+
+
+def check_sources():
+    require(
+        digest(NATIVE) == SPEC["native_home_lock_sha256"], "home provenance changed"
+    )
+    for k in (
+        "scene_commits",
+        "native_commit",
+        "native_origin",
+        "scene_dataset",
+        "model_snapshot",
+        "model_repo",
+        "model_sdk_commit",
+    ):
+        require(LOCK[k] == SPEC[k], "native lock drift " + k)
+    require(
+        COMMON["images"] == SPEC["home_image_reference"]
+        and COMMON["model"]["revision"] == SPEC["model_revision"]
+        and COMMON["model"]["sdk_sha256"] == SPEC["home_sdk_sha256"],
+        "image/model lock drift",
+    )
+    require(
+        digest(DEV) == LOCK["manifest_sha256"][DEV.name]
+        and len(SMOKE) == 2
+        and not ({s["scene_id"] for s in SMOKE} & {s["scene_id"] for s in FORMAL}),
+        "development overlap",
+    )
+    sources = readj(HERE / "sources.json")
+    for mode, mapping in sources.items():
+        spec = SPEC["de05_active_" + mode]
+        require(mapping.keys() == spec.keys(), "runtime file list")
+        for key, src in mapping.items():
+            sha = contract.sha(b"") if src == "@empty" else digest(ROOT / src)
+            require(spec[key] == sha, "active source drift " + key)
+    require(
+        "step_C/online_c02/source.py" not in sources["D"]
+        and "step_C/online_c02/source.py" in sources["E"],
+        "world isolation",
+    )
+
+
+def head():
+    return subprocess.check_output(
+        ["git", "-C", ROOT, "rev-parse", "HEAD"], text=True
+    ).strip()
+
+
+def clean():
+    status = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            ROOT,
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            "experiments",
+            *("step_" + k for k in METHODS),
+        ],
+        text=True,
+    )
+    require(
+        not status,
+        "Commit or isolate modified research files before running: " + status[:150],
+    )
+    return head()
+
+
+def plan(group, mode):
+    check_sources()
+    require(
+        mode in ("SMOKE", "FORMAL", "SYNTHETIC") and group in METHODS, "dispatch mode"
+    )
+    world = "A" if group == "A" else MODE[group]
+    method = METHODS[group]
+    implementation = SPEC["de05_active_" + world] if world != "A" else COMMON["model"]
+    method_id = pin([method, world, ACCESS[group], implementation, PROTOCOL_ID])
+    rows = []
+    for scene in SMOKE if mode == "SMOKE" else FORMAL:
+        sid = scene["scene_id"]
+        identity = dict(
+            mode=mode,
+            group=group,
+            method=method,
+            protocol_id=PROTOCOL_ID,
+            method_id=method_id,
+            **scene,
+            asset_commit=SPEC["scene_commits"][scene["revision"]],
+            start="AUTO",
+            replicate=1,
+        )
+        # The driver treats zero as a request for a fresh random draw.
+        seed = int(pin([sid, 1])[:8], 16) % (2**31 - 1) + 1
+        rows.append(
+            dict(
+                **identity,
+                seed=seed,
+                key=pin(identity),
+                input=ACCESS[group],
+                world=world,
+                entry="native_run.prepare + deploy.overlay + native_run.execute",
+                parent_results="none",
+            )
+        )
+    require(len({r["key"] for r in rows}) == len(rows), "duplicate claim")
+    return rows
+
+
+def preview(rows):
+    w = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), lineterminator="\n")
+    w.writeheader()
+    w.writerows(rows)

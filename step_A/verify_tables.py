@@ -31,6 +31,12 @@ def crosscheck(job, run, windows, phases):
     equal(run["cold_start_without_plan"], 1, "cold_start")
     equal(run["official_U"], run["independent_U"], "U")
     require(
+        run["native_status"] == job.native["status"]
+        and run["passed"] == str(job.native["passed"])
+        and run["failure_reason"] == (job.native["failure_reason"] or ""),
+        "Exported driving outcome differs from native evaluation",
+    )
+    require(
         run["attempted_rollout"] == "True" and run["technical_failure"] == "False",
         "attempt",
     )
