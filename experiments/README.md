@@ -1,4 +1,4 @@
-# AE01.1 运行与复核
+# AE01.1 运行与复核 · D/E 终选 DE06
 
 [学校初始化、五条独立命令与取包](../README.md)。所有命令从仓库根目录执行。只在学校授权启动正式实验时使用无选项的组命令。
 
@@ -16,13 +16,23 @@
 - `exporter.py` 只导出必要明细与索引。同卷创建、验证、原子公布，拒绝覆盖内容不同的已有包。`check_package.py` 重算 183 列并检查逐步证据，正式 COMPLETE 包再过随契约的 `verify_release.py`。归档中的 `checks.json`、包外 `analysis/<SHA>/evaluation-*/validation.json` 和同级 ZIP 校验值用于定位。人工审核 V、EY 不自动填写。规则机会不足时查 `coverage`、`missing` 和字段分母。当前未接入可靠路权/放行和任务终点成功定义。额外编码或独立 BEV 解码未启用。分段耗时不要相加。
 - `FORMAL` 只从当前签收目录进入，`SMOKE` 和 `SYNTHETIC` 不共享正式输出或选择器入口。全场驾驶失败照常计权。存在不完整证据时保留失败索引和 PARTIAL，不能按驾驶成绩补跑。恢复前确认历史容器都已退出且 NAS 未掉挂。终端状态非零时先读具体故障，不删除既有命令与封存。
 
+## DE06 的两次选择
+
+先查 [部署锁](contract/de06.json) 和 `run.json` 的 `final_version`。D/E 的方法指纹、场次键和版本目录独立于旧版。A/B/C 保持原方法。部署器先校验 `sources.json` 中 DE05 每个源文件的摘要，再仅在 D/E 的临时目录使用 [绑定补丁](../step_E/online_de06/bind.patch)，把实时入口接到 [统一终选](../step_E/online_de06/selection.py)，并让规划器接收首轮进度对象。以实际只读挂载、导入来源和文件摘要为准。
+
+1. 首轮六选一保持 DE05 的 F、S₂、Q、原选优先和索引破平。原六条确定唯一的进度基准及可用性。P 保存原始位姿、索引、时钟和哈希。其余五条不进入终选。道路条件或六条全不可行时仍按原有条件调用 STOMP R2.7，S–T E02.2 生成完整速度时序。
+2. 在旧分支缩减前保留所有有完整时序且可评分的 G/Z0、S–T 方案。P 和这些方案使用同一初态、同一组 BEV、导航和进度基准。按 [全精度顺序](../step_E/online_de06/order.py) 比较 F、S₂、Q，同分保 P，余者按生成顺序。重复哈希保留来源。0.5 m 缓冲触碰与原始接触分列，稠密道路前缀记录起点、恢复和复触。已知道路和障碍风险进入冻结评分。旧 `eligible`、`road_ok`、`introduced_raw` 只用于追溯。无解时仍可选 P。缺图、时钟错位、损坏和软件故障不得作为正常无解。
+3. 普通候选含 P 全 F=0 时，才用实测速度、加速度和转角尝试受约束减速。完整制动方案同池评分，无法形成时记录 `brake_error`。若最终仍全 F=0，保留 `all_F0` 并发出全池最高分参考。此策略仅用于仿真。完整可信 P、输入和运行链路正常的非终端决策只发一条，终点不发。实际 MPC 收到、失败、沿用分别核验。
+
+原始目录 `live/choice_*.npz` 保存六条及 P、OUT，`tree_*.npz` 保存各阶段轨迹、接触层和终选池位姿，`search_*.json` 的 `metrics.DE06` 保存池顺序、得分、旧判定和制动记录。末诊断无搜索树。原生包 `scenes.jsonl` 中 `steps.winner` 为 P 的零基索引，`chosen_id` 为终选项。局部 `out_local_hash` 和线上 `reference_hash` 使用不同编码。[独立核验](../step_E/online_de06/review.py) 重新计算完整候选的 F、S₂、Q 和顺序，`readback.py` 再比对带当前点的 65 个时刻和位姿。实际事件与预测风险分列。DC–DF 已退出报告，仅保留 null 兼容位。HB 和 HC 不输出。
+
 ## 不启动正式实验的检查
 
-### 无有效输出时的记录
+### 历史无有效输出记录
 
 学校联合自检遇到单组的 PARTIAL 退出码 2 仍检查下一组，汇总后以 2 退出。启动器故障则中止，避免在异常的环境中继续启动。
 
-D/E 的 `NO_VALID_OUTPUT` 属于驾驶结果。封存后按实际 ASL、原生回执、SDK、控制器账本和搜索树核对输入、首个未发控节点及最近一次成功发控。校验成功的前缀保留在 scenes.jsonl，valid 只表示记录可审计。没有下发的最后一次决策仍保留真实驾驶 RPC、选轨与优化开销。没有共同终点证据的官方分、全窗安全事件和缺少支持的指标均为空，整组 X 留空，checks.json 列出已观察到的分数数量。N/O 计入尝试成功取证的真实驾驶，P 排除缺标志场次，R 计一次，Q 不将其归为技术失败。每列在 field_audit.json 显示实际覆盖和分母，PARTIAL 不得录入正式成绩。已有驾驶失败不会被重试。
+旧 D/E 的 `NO_VALID_OUTPUT` 属于驾驶结果。使用 `check_package.py` 可直接读旧包。按当时逻辑重建旧 SMOKE 分析时，在独立工作树检出 `986fab927980edfb267a61b0a13a5d7a3616d5d3`，传入各自的原采集 SHA。不要用 DE06 场次键续跑旧档案。封存后按实际 ASL、原生回执、SDK、控制器账本和搜索树核对输入、首个未发控节点及最近一次成功发控。有效前缀保留在 scenes.jsonl，valid 只表示记录可审计。最后未发控节点仍记录 RPC、选轨与优化开销。没有共同终点时 U 和整组 X 留空。N/O 计入已取证驾驶，P 排除缺安全标志的场次，R 计一次，Q 不将其归为技术失败。分母见 field_audit.json，PARTIAL 不得录入正式成绩。已有驾驶失败不会被重试。
 
 ### 离线命令
 
@@ -42,12 +52,15 @@ python3 -B experiments/verify_release.py --synthetic "$sample"
 
 ## 开发记录的独立复核
 
+单独复验 D/E 时先执行 `bash experiments/setup_school.sh --check`，然后按需选择 `bash experiments/run_full.sh D --smoke` 或 `bash experiments/run_full.sh E --smoke`。两版开发场景使用真实运行入口。相同种子不保证原生自然采样的候选逐字节相同。开发包与校验值在 `<archive>/SMOKE/<采集SHA>/<组>/analysis/<分析SHA>/<组>_SMOKE.zip` 及相邻 .sha256。正式命令、断点恢复和每组一个正式包的规则见[根目录](../README.md)。
+
 正常使用 `--smoke` 即可。发布验收调试时可用 `--collect-smoke` 只采集，`--revision 26.01` 或 `--revision 26.04` 仅在此模式可用。`audit_smoke.py` 仅接收显式给出的原始 SMOKE 采集 SHA，拒绝同场重复驾驶，允许同一部署在修复启动前错误后跨开发提交读取。`capture_commit` 和 `analysis_commit` 分列。`OUT` 应在缓存和实验档案目录外。
 
 ```bash
 OUT=$(mktemp -d)
-PYTHONPATH="$PWD/experiments:$PWD/step_A:$PWD" "$N/.venv/bin/python" -B experiments/audit_smoke.py A "$CAPTURE_SHA" --output "$OUT"
-python3 -B experiments/check_package.py "$OUT/A_SMOKE.zip"
+GROUP=D
+PYTHONPATH="$PWD/experiments:$PWD/step_A:$PWD" "$N/.venv/bin/python" -B experiments/audit_smoke.py "$GROUP" "$CAPTURE_SHA" --output "$OUT"
+python3 -B experiments/check_package.py "$OUT/${GROUP}_SMOKE.zip"
 ```
 
 历史开发回归脚本各自保留原任务依赖。如需重放 B01，需另提供授权的 A01R clocks/choices/tracks 三份 CSV 夹具。它们不随代码分发。运行 AE01 和这里的检查均不读取这些数据。

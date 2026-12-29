@@ -1,8 +1,10 @@
 # Step D · 历史交通外推下的路径与速度优化
 
-## AE01 正式入口
+## AE01.1 正式入口 · DE06
 
-从本场当前及过去两秒恒速度外推，S v2 DE05 选轨，按道路条件或全不可行触发 STOMP R2.7，S–T E02.2 调速、复评与终选。独立运行，无需 B 结果。
+D 从当前及过去两秒的 21 帧独立做恒速度外推，不加载记录未来或 B 的结果。先按 DE05 的 F、S₂、Q 六选一，原选优先、索引破平。再按原条件触发 STOMP R2.7，使用 S–T E02.2 调速。原始 P 与完整可信的优化时序共享这份 BEV 和六条的进度基准，按 F、S₂、Q 终选，同分保 P，其余保留生成顺序。
+
+0.5 m 缓冲触碰、原始障碍重叠和道路越界分开记录，已知风险参与评分。优化无解时仍保留 P。仅在普通池全 F=0 时按真实初态尝试受约束减速。若仍全不可行，仿真中下发最高分参考并标记 `all_F0`。终点只诊断。未知输入不能当作净空。共享实现见 [DE06](../step_E/online_de06/selection.py)。
 
 从[仓库根目录](../README.md)使用 `bash experiments/setup_school.sh` 完成一次初始化。以下命令依次为计划、两版开发小样和该组正式 441 场，按需单独选择。正式结果为 `D_441_Return.zip`。版本、续跑与核验见[部署说明](../experiments/README.md)。
 
@@ -11,6 +13,8 @@ bash experiments/run_full.sh D --dry-run
 bash experiments/run_full.sh D --smoke
 bash experiments/run_full.sh D
 ```
+
+用[测试与独立复核命令](../experiments/README.md)检查部署和 MPC 实收。开发包在 `<archive>/SMOKE/<采集SHA>/D/analysis/<分析SHA>/D_SMOKE.zip`。旧包按 DE05 规则读回，旧 `NO_VALID_OUTPUT` 不改写。DC–DF 退出报告，兼容位为 null。开发小样不计正式成绩。
 
 ---
 
