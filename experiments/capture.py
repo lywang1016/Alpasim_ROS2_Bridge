@@ -1,6 +1,5 @@
 """Native execution and raw evidence boundary shared by smoke and formal dispatch."""
 
-import os
 import time
 from pathlib import Path
 
@@ -94,7 +93,6 @@ def record(job, row, cfg, health, stage, guard):
         requested_seed=row["seed"],
         identity=dict(protocol=PROTOCOL_ID, replicate_id=1),
     )
-    os.environ["HF_HOME"] = str(host["hf_home"])
     savej(
         job / "request.json",
         dict(
@@ -104,6 +102,7 @@ def record(job, row, cfg, health, stage, guard):
             software=health["software"],
         ),
     )
+    begin_launch = time.monotonic()
     settings = native_run.prepare(
         repo, host["hf_home"], job, task, asset, health["gpu"]["uuid"]
     )
@@ -124,5 +123,8 @@ def record(job, row, cfg, health, stage, guard):
     guard()
     savej(job / "started.json", dict(ns=time.time_ns()))
     native_run.execute(job, settings, guard)
-    savej(job / "returned.json", dict(ns=time.time_ns()))
+    savej(
+        job / "returned.json",
+        dict(ns=time.time_ns(), launcher_wall_s=time.monotonic() - begin_launch),
+    )
     print("NATIVE RETURN", row["group"], row["revision"], flush=True)

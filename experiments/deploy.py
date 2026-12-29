@@ -305,8 +305,10 @@ def overlay(job, settings, mode, clock, group, repo, stage):
         ],
     )
     if mode != "A":
-        require(settings["overlays"] == readj(HERE / "contract/overlays.json")[mode],
-                "DE05 overlay byte mismatch")
+        require(
+            settings["overlays"] == readj(HERE / "contract/overlays.json")[mode],
+            "DE05 overlay byte mismatch",
+        )
         runtime = services["runtime-0"]
         (job / "live").mkdir()
         # Use explicit read-only copies. Do not mount any C01 data or historical directories.

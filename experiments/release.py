@@ -48,9 +48,38 @@ PROTOCOL = dict(
     repeats=1,
 )
 PROTOCOL_ID = pin(PROTOCOL)
+RELEASE = readj(HERE / "release.lock.json")
 
 
 def check_sources():
+    require(
+        RELEASE["status"] == "RELEASE"
+        and RELEASE["repeat"] == 1
+        and RELEASE["native"] == SPEC["native_commit"]
+        and RELEASE["manifest_sha256"] == contract.DIGEST
+        and RELEASE["methods"] == METHODS
+        and RELEASE["protocol"] == PROTOCOL
+        and RELEASE["protocol_id"] == PROTOCOL_ID
+        and RELEASE["max_attempts"] == 2
+        and RELEASE["source_lock"] == SPEC["native_home_lock_sha256"],
+        "Release lock drift",
+    )
+    for file, key in (
+        (HERE / "contract/freeze.json", "config_digest"),
+        (HERE / "contract/parameters.json", "parameters"),
+        (HERE / "contract/overlays.json", "overlays"),
+        (HERE / "sources.json", "deployment"),
+        (DEV, "smoke"),
+    ):
+        require(digest(file) == RELEASE[key], "Release drift: " + key)
+    for file, key in (
+        ("protocol.json", "protocol"),
+        ("native-hooks.patch", "hooks"),
+        ("a_pilot/capture.py", "capture"),
+    ):
+        require(
+            digest(ROOT / "step_A" / file) == COMMON[key], "Frozen native input: " + key
+        )
     require(
         digest(NATIVE) == SPEC["native_home_lock_sha256"], "home provenance changed"
     )

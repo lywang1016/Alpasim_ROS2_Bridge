@@ -65,13 +65,16 @@ def expected_images(t,ends):
     return frames
 
 
-def trace_summary(folder,x,available,outdir=None):
+def trace_summary(folder,x,available,outdir=None, *, terminal_us=None):
     all_t=set(map(int,x["origin_us"]))
     out={"n_decisions":len(all_t),"sidecar_present":bool(folder)}
     samples={}
     warm={}
     for kind in ("model","driver_rpc","driver_service","controller_rpc"):
         series=records(folder,kind)
+        if terminal_us is not None and kind != "controller_rpc":
+            require(terminal_us in series, "Missing terminal telemetry")
+            del series[terminal_us]
         if kind=="controller_rpc":
             warm={k:v for k,v in series.items() if k<min(all_t)}
             series={k:v for k,v in series.items() if k>=min(all_t)}

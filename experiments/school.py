@@ -102,12 +102,14 @@ def provision(cfg):
             not repo.exists(),
             "Select an empty native destination that does not yet exist",
         )
-    first = repo / "data/nav/v5_anonymized/route_indices_00.json"
+    nav = repo / "data/nav/v5_anonymized"
+    routes = list(nav.glob("route_indices_*.json"))
+    snapshot = host["hf_home"] / env.SNAPSHOT
     actions = argparse.Namespace(
         clone=missing,
-        lfs=missing or not first.is_file() or first.stat().st_size < 200,
+        lfs=missing or len(routes) < 256 or any(p.stat().st_size < 200 for p in routes),
         env=not (repo / ".venv/bin/python").exists(),
-        model=not (host["hf_home"] / env.SNAPSHOT).is_dir(),
+        model=any(not (snapshot / name).is_file() for name in LOCK["model_snapshot"]),
         pull_renderer=subprocess.run(
             ["docker", "image", "inspect", env.IMAGES["renderer"]], capture_output=True
         ).returncode
@@ -160,6 +162,69 @@ def verify_storage(cfg, info):
     inspect(cfg["storage"], expected_id=info["mount_id"])
 
 
+def model_check(host):
+    # Release the host model before native startup and never allocate a CUDA model here.
+    audit = json.loads(
+        subprocess.check_output(
+            [
+                sys.executable,
+                "-B",
+                HERE / "model_audit.py",
+                host["hf_home"] / env.SNAPSHOT,
+            ],
+            env=dict(
+                os.environ,
+                HF_HOME=str(host["hf_home"]),
+                HF_HUB_OFFLINE="1",
+                CUDA_VISIBLE_DEVICES="",
+                HF_HUB_DISABLE_PROGRESS_BARS="1",
+            ),
+            text=True,
+        )
+    )
+    require(
+        audit == json.loads((HERE / "contract/parameters.json").read_text()),
+        "Edge parameters changed",
+    )
+    return audit
+
+
+def attention_check(gpu):
+    code = """import json,torch
+import torch.nn.functional as F
+x=torch.ones((1,4,32,64),device='cuda',dtype=torch.bfloat16)
+y=F.scaled_dot_product_attention(x,x,x,is_causal=True)
+torch.cuda.synchronize()
+assert y.dtype==x.dtype and torch.allclose(x,y,atol=0.01)
+print(json.dumps(dict(arch_list=torch.cuda.get_arch_list(), capability=torch.cuda.get_device_capability(),
+                      attention='BF16 causal SDPA OK')))"""
+    report = json.loads(
+        env.output(
+            "docker",
+            "run",
+            "--rm",
+            "--pull=never",
+            "--network=none",
+            "--gpus",
+            "device=" + gpu["uuid"],
+            "--entrypoint",
+            "uv",
+            env.IMAGES["base"],
+            "run",
+            "--offline",
+            "--no-sync",
+            "python",
+            "-c",
+            code,
+        )
+    )
+    require(
+        ".".join(map(str, report["capability"])) == gpu["compute_cap"],
+        "CUDA capability mismatch",
+    )
+    return report
+
+
 def doctor(cfg, stage, modes):
     import native_run
     import yaml
@@ -187,9 +252,11 @@ def doctor(cfg, stage, modes):
     images = env.images()
     gpu = env.device(host["gpu"])
     container = env.container_test(gpu["uuid"])
+    container["sdpa"] = attention_check(gpu)
     verify_storage(cfg, store)
     print("BF16, Docker mount and lock verified", gpu["name"], flush=True)
     weights = env.weights(host["hf_home"])
+    parameters = model_check(host)
     hoods = repo / "data/nre-artifacts/ego-hoods"
     carlines = yaml.safe_load(
         (repo / "data/scenes/ego_textures/public_carline.yaml").read_text()
@@ -235,6 +302,7 @@ def doctor(cfg, stage, modes):
         tools=tools,
         dependencies=deps,
         model=weights,
+        parameters=parameters,
         images=images,
         gpu=gpu,
         container=container,
@@ -254,6 +322,7 @@ def main():
     args = parser.parse_args()
     if not args.worker:
         cfg = configure(args.config)
+        os.environ["HF_HOME"] = str(cfg["host"]["hf_home"])
         storage(cfg)
         if not args.check:
             provision(cfg)

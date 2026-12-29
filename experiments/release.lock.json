@@ -1,0 +1,43 @@
+{
+  "overlays": "37375897edf33546351c4544a78cd8e9ad7b916b92e3506f7618d0f5ba8814e4",
+  "schema": "AE01.1",
+  "status": "RELEASE",
+  "native": "0fceec9ebc917a7f910811b677739ddebbabba51",
+  "methods": {
+    "A": "edge_native",
+    "B": "extrapolated_select",
+    "C": "recorded_select",
+    "D": "extrapolated_optimize",
+    "E": "recorded_optimize"
+  },
+  "repeat": 1,
+  "max_attempts": 2,
+  "manifest_sha256": "67ac9b0239fdae5cd16736f36193afe2cf07602df0bb54ecdf4c2f98629726ce",
+  "protocol": {
+    "schema": "AE01.1",
+    "native": "0fceec9ebc917a7f910811b677739ddebbabba51",
+    "sdk": "02f55a7aeabc1a2b9f7a80445c08e40bddc89f5e",
+    "sensor": "5ef12235694270c057b357f9fe97870563dcc047694407151d7f03b5cbd82de2",
+    "hook": "5daec67fdf92d619ea2bbc57ca1a7d229ce5dcddde2a7f15beea7205c4a07e88",
+    "model": "b92b6aa326bd3e2235db28f248ad5a30b5890e64",
+    "configs": "3e21b87d5595074ba43e83e75fa973e4cf4fbfedfec8d590ae2f4aaadfa46ed2",
+    "dt_us": 100000,
+    "warmup_us": 2200000,
+    "max_steps": 199,
+    "horizon": 64,
+    "K": 6,
+    "seed": "nonzero scene SHA32 (same across groups)",
+    "selector": "CLOSEST_LATERAL",
+    "cutoff": "clock_for; inclusive t*, last issued t*-dt",
+    "traffic": "RECORDED + skip",
+    "fields": "1eb4bc02cf19a9f19714fbedfb5008cf5afbe0e91a291b3e1f27df6ab335b6b1",
+    "score": "0fceec9 scene_score; no safety buffer",
+    "repeats": 1
+  },
+  "protocol_id": "732aced9fdcb0b6ee90497aa3ade05609c7ebe84e2bffdc1b9a89b61e6c6be5d",
+  "config_digest": "b9e857f667737cd539c2b783bd32145fe72751dc8604298b5a468b5f0d9a944c",
+  "deployment": "d7217d3f0e83c86ccf4a0ab77688f2066015555a0dd28aa47e859b558d565ee0",
+  "source_lock": "6b9bdf1cbd8d866b131f782e03c77490594d65a72db1f7f9b75db1c601f688ec",
+  "smoke": "c3df99f42a019d24fb039fdc4c200f694492629f311ae07101bf5abe36f2f795",
+  "parameters": "670bdeed9dc3a542f5d53d1cc90f1671c37d4e7639e57e5432a71d7810847b73"
+}

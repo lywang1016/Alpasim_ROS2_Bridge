@@ -78,7 +78,7 @@ def resolve_index(matches, recorded):
     return matches[0] if len(matches)==1 else -1
 
 
-def read_world(files, asset, out, indices=None):
+def read_world(files, asset, out, indices=None, *, terminal_us=None):
     from alpasim_utils.artifact import Artifact
     from eval.schema import EvalConfig
     from omegaconf import OmegaConf
@@ -116,6 +116,10 @@ def read_world(files, asset, out, indices=None):
     decisions = list(s.driver_responses.per_timestep_driver_responses)
     raw = logs["driver_return"]
     require(len(raw) == len(decisions) and len(raw) > 0, "ASL decision/return mismatch")
+    if terminal_us is not None:
+        require(decisions[-1].now_time_us == terminal_us == s.timestamps_us[-1],
+                "Missing terminal diagnostic")
+        decisions, raw = decisions[:-1], raw[:-1]
     t = np.asarray([p.now_time_us for p in decisions],dtype=np.int64)
     require(np.all(np.diff(t)>0), "Out-of-order driver decisions")
     req, ret = logs["controller_request"], logs["controller_return"]
@@ -141,6 +145,7 @@ def read_world(files, asset, out, indices=None):
     b = inp.ego_coords_rig_to_aabb_center
     details, plans, quats, sel, selq, times, ids = [], [], [], [], [], [], []
     wire_rig,wire_q,wire_a,wire_a_q = [],[],[],[]
+    issued, issued_q = [], []
     est = {int(p.timestamp_us):pose_from_grpc(p.pose) for h in logs["driver_ego_trajectory"]
            for p in h.trajectory.poses}
     for j,(d,dr) in enumerate(zip(decisions,raw)):
@@ -173,6 +178,9 @@ def read_world(files, asset, out, indices=None):
               raw_a.transform(ref.inverse()).positions-controller_plan.positions,axis=1).max())
         true = pose_from_grpc(ctrl.state.pose)
         control_box = controller_plan.transform(true).transform(b,is_relative=True)
+        if terminal_us is not None:
+            issued.append(control_box.positions)
+            issued_q.append(control_box.quaternions)
         box_err = float(np.linalg.norm(control_box.positions-active.positions,axis=1).max())
         hashes = [payload_hash(x) for x in original]
         details.append(dict(decision=j,now_us=now,control_id=ctrl_idx[now],selected_index=idx,
@@ -204,6 +212,10 @@ def read_world(files, asset, out, indices=None):
         wire_rig=np.asarray(wire_rig),wire_q=np.asarray(wire_q),wire_a=np.asarray(wire_a),
         wire_a_q=np.asarray(wire_a_q),box=box,box_q=box_q,rig=rig,rig_q=rig_q,gt=gt_pos,gt_q=gt_q,
         gt_line=np.asarray(gt.positions),gt_line_t=np.asarray(gt.timestamps_us,dtype=np.int64))
+    if terminal_us is not None:
+        require(t[-1] + 100000 == terminal_us and len(req) == ctrl_idx[int(t[0])] + len(t),
+                "Unexpected final control")
+        data.update(issued=np.asarray(issued), issued_q=np.asarray(issued_q))
     for key in ("box","box_q","rig","rig_q","plans","plans_q","a","a_q"):
         require(np.isfinite(data[key]).all(), f"Non-finite {key}")
     data["stored_world_mask"]=(data["grid_us"]>data["origin_us"][:,None]) & (data["grid_us"]<=ts[-1])

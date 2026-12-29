@@ -2,10 +2,11 @@
 
 import os
 import time
+import traceback
 import uuid
 
 from a_pilot.common import digest, readj, savej
-from release import require
+from release import RELEASE, require
 
 
 def publish(path, data):
@@ -69,6 +70,8 @@ def drive_evidence(job):
         or (job / "returned.json").exists()
         or any((job / "native").glob("rollouts/*/*/rollout.asl"))
         or any((job / "trace").glob("model*.jsonl"))
+        or any((job / "trace").glob("sdk_*.npz"))
+        or (job / "live/choices.jsonl").exists()
     )
 
 
@@ -91,7 +94,9 @@ def recover(attempt):
     if (attempt / "end.json").exists():
         return check(job)
     require((attempt / "start.json").exists(), "Incomplete claim; inspect attempt")
-    if (job / "returned.json").is_file():
+    if (job / "live/no_output.json").exists():
+        state = "NO_VALID_OUTPUT"
+    elif (job / "returned.json").is_file():
         state = "CAPTURED"
     elif drive_evidence(job):
         state = "REVIEW"
@@ -113,7 +118,7 @@ def recover(attempt):
     return close(attempt, state, "interrupted")
 
 
-def history(folder, row, identity):
+def history(folder, row, identity, *, read_only=False):
     attempts = []
     for attempt in sorted(
         folder.glob("try-*"), key=lambda a: readj(a / "start.json")["start_ns"]
@@ -133,17 +138,40 @@ def history(folder, row, identity):
             data["retry_of"] == (attempts[-1][0].name if attempts else None),
             "broken retry chain",
         )
-        attempts.append((attempt, recover(attempt)))
+        if read_only:
+            require((attempt / "end.json").is_file(), "Attempt is not sealed")
+            result = check(attempt / "raw")
+        else:
+            result = recover(attempt)
+        attempts.append((attempt, result))
     return attempts
 
 
 def collect(root, row, identity, guard, run):
     guard()
+    require(
+        row["mode"] in ("FORMAL", "SMOKE"),
+        "Synthetic jobs cannot enter the native scheduler",
+    )
     folder = root / "scenes" / row["key"]
+    receipts = root / "receipts" / row["key"]
+    receipts.mkdir(parents=True, exist_ok=True)
+    for receipt in receipts.glob("try-*"):
+        attempt = folder / receipt.name
+        require(
+            attempt.is_dir()
+            and digest(attempt / "start.json") == readj(receipt)["start"],
+            "Missing or altered attempt " + receipt.name,
+        )
+        if (receipts / ("closed-" + receipt.name)).exists():
+            require((attempt / "end.json").is_file(), "Missing end receipt")
     folder.mkdir(parents=True, exist_ok=True)
     bind(folder / "scene.json", row)
     previous = history(folder, row, identity)
-    while len(previous) < 2 and (
+    for prior, _ in previous:
+        bind(receipts / prior.name, dict(start=digest(prior / "start.json")))
+        bind(receipts / ("closed-" + prior.name), dict(end=digest(prior / "end.json")))
+    while len(previous) < RELEASE["max_attempts"] and (
         not previous or previous[-1][1]["state"] == "TECHNICAL"
     ):
         guard()
@@ -161,6 +189,7 @@ def collect(root, row, identity, guard, run):
             ),
         )
         temp.rename(attempt)
+        bind(receipts / attempt.name, dict(start=digest(attempt / "start.json")))
         job = attempt / "raw"
         try:
             run(job, row)
@@ -170,15 +199,23 @@ def collect(root, row, identity, guard, run):
             if (job / "live/no_output.json").exists():
                 state = "NO_VALID_OUTPUT"
             reason = type(exc).__name__
-            print("FAIL", attempt, reason, str(exc).split("?")[0][:130], flush=True)
+            detail = (
+                str(exc)[:200]
+                if isinstance(exc, (ValueError, RuntimeError))
+                else reason
+            )
+            if any(
+                v in detail.lower()
+                for v in ("token", "http", "hf_", "bearer", "secret")
+            ):
+                detail = reason
+            print("FAIL", attempt, reason, detail, flush=True)
             publish(
                 attempt / "incident.json",
                 dict(
-                    where=[
-                        f.name
-                        for f in __import__("traceback").extract_tb(exc.__traceback__)
-                    ],
+                    where=[f.name for f in traceback.extract_tb(exc.__traceback__)],
                     kind=reason,
+                    detail=detail,
                 ),
             )
         else:
@@ -186,4 +223,8 @@ def collect(root, row, identity, guard, run):
             state = "CAPTURED"
         guard()
         previous.append((attempt, close(attempt, state, reason)))
+        bind(
+            receipts / ("closed-" + attempt.name),
+            dict(end=digest(attempt / "end.json")),
+        )
     return previous
