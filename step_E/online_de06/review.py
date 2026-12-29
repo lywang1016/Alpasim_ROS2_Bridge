@@ -16,6 +16,33 @@ def local_hash(t, x, r):
     return h.hexdigest()
 
 
+LENGTH_VERSION = "xy_length_median_v1"
+
+
+def _timed_lengths(x, r, offset):
+    """Independent length readback from poses, not the planner's stored values."""
+    x, r = np.asarray(x, dtype=float), np.asarray(r, dtype=float)
+    check(x.ndim == 3 and x.shape[1:] == (64, 3), "position shape")
+    check(r.shape == x.shape + (3,) and np.shape(offset) == (3,), "rotation or offset")
+    centers = x + r @ offset
+    check(np.isfinite(centers).all(), "nonfinite centers")
+    start = np.broadcast_to(offset[:2], (len(centers), 1, 2))
+    xy = np.concatenate((start, centers[:, :, :2]), axis=1)
+    return np.linalg.norm(np.diff(xy, axis=1), axis=-1).sum(axis=-1)
+
+
+def check_length_progress(a, f, offset):
+    """Check raw SDK order and the immutable six-proposal reference for B-E."""
+    check(f["progress_version"] == LENGTH_VERSION, "progress version")
+    lengths = _timed_lengths(a["sdk_xyz"], a["sdk_rot"], offset)
+    check(len(lengths) == 6 and f["progress_ok"], "six valid lengths")
+    close(a["advance"], lengths, "original lengths")
+    ref = median(lengths)
+    close(f["p_ref"], ref, "length reference")
+    scores = np.clip(1. - np.maximum(ref - lengths, 0.) / max(1., ref), 0., 1.)
+    close(a["progress"], scores, "six progress scores")
+
+
 def inspect_pool(a, tree, meta, f, offset):
     summary = meta["metrics"]["DE06"]
     k = f["winner"]
@@ -33,6 +60,9 @@ def inspect_pool(a, tree, meta, f, offset):
         and np.array_equal(a["sdk_rot"][k], a["P_r"]),
         "original parent was modified",
     )
+    version = f.get("progress_version")
+    if version is not None:
+        check_length_progress(a, f, offset)
     advances = a["advance"]
     available = bool(np.isfinite(advances).all())
     ref = max(0.0, median(advances)) if available else None
@@ -110,7 +140,11 @@ def inspect_pool(a, tree, meta, f, offset):
     }
     check(not z["rm"].any() and not z["om"].any(), "unknown map in pool")
     prog = np.zeros(len(pool))
-    if available:
+    if version == LENGTH_VERSION:
+        lengths = _timed_lengths(x, r, offset)
+        close([m["advance"] for m in expected], lengths, "lengths of finalists")
+        prog = np.clip(1. - np.maximum(ref - lengths, 0.) / max(1., ref), 0., 1.)
+    elif available:
         route = a["route"]
         route = route[np.isfinite(route).all(1), :2]
         for i, center in enumerate(x + r @ offset):

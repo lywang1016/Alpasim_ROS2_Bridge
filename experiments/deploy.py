@@ -9,10 +9,11 @@ import environment as env
 import native_run
 import yaml
 from a_pilot.common import digest, readj, require, savej
-from release import HERE, ROOT, SPEC, PATCH, MODE, runtime_files
+from release import HERE, ROOT, SPEC, PATCH, MODE, DE07, PROGRESS_PATCH, runtime_files
 
 
-def build(stage, repo, group):
+def stage_sources(stage, group):
+    """Assemble and verify the group's frozen sources before any native build."""
     mode = MODE[group]
     ext = stage / ("bundle" + mode)
     sources = readj(HERE / "sources.json")[mode]
@@ -26,21 +27,33 @@ def build(stage, repo, group):
         else:
             shutil.copyfile(ROOT / src, file)
         require(digest(file) == frozen[name], "frozen source changed " + name)
+    patches = []
     if group in "DE":
-        target = runtime_files(group)
+        target = runtime_files(group, version="DE06")
         for name in target.keys() - frozen.keys():
             (ext / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, ext / name)
+        patches.append((PATCH, target))
+    patches.append((PROGRESS_PATCH, runtime_files(group)))
+    for patch, target in patches:
         subprocess.run(
-            ["patch", "--batch", "--fuzz=0", "-s", "-p1", "-i", PATCH],
+            [
+                "patch", "--batch", "--fuzz=0", "--no-backup-if-mismatch",
+                "-s", "-p1", "-i", patch,
+            ],
             cwd=ext,
             check=True,
         )
         require(
             {str(p.relative_to(ext)): digest(p) for p in ext.rglob("*") if p.is_file()}
             == target,
-            "DE06 deployed bytes differ from lock",
+            f"deployed bytes differ from lock after {patch.name}",
         )
+    return ext
+
+
+def build(stage, repo, group):
+    ext = stage_sources(stage, group)
     for src, lib in (("span.cpp", "span.so"), ("step_E/st_e02/kernel.cpp", "e02.so")):
         subprocess.run(
             ["g++", "-std=c++17", "-O3", "-fPIC", "-shared", src, "-o", lib],
@@ -425,6 +438,7 @@ def overlay(job, settings, mode, clock, group, repo, stage):
     path.write_text(yaml.safe_dump(cfg, sort_keys=False, width=2000))
     settings["compose_sha256"] = digest(path)
     if mode != "A":
+        settings["progress_version"] = DE07["version"]
         settings["extension"] = {
             str(f.relative_to(ext)): digest(f) for f in ext.rglob("*") if f.is_file()
         }

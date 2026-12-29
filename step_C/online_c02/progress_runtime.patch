@@ -1,0 +1,139 @@
+--- a/progress_score.py
++++ b/progress_score.py
+@@ -3,3 +3,3 @@
+-The six original signed route advances determine one immutable reference.
++Planning freezes the six original XY arc lengths. Route helpers support legacy data.
+ Methods accepting positions expect vehicle-box centers, never raw rig origins.
+ """
+@@ -120,2 +120,50 @@
+     values, flags = zip(*results)
+     return freeze(values, flags)
++
++
++def trajectory_lengths_m(center_now_xy, future_center_xy):
++    """XY arc length of 64 timed segments, in meters, for one path or a batch.
++
++    Use vehicle-box centers in one metric frame. The start is at t0 and
++    future_center_xy contains t1 through t64, including any stationary samples.
++    """
++    import numpy as np
++
++    start = np.asarray(center_now_xy, dtype=float)
++    future = np.asarray(future_center_xy, dtype=float)
++    if start.shape != (2,) or future.shape[-2:] != (N, 2):
++        raise ValueError("Expected (2,) start and (..., 64, 2) future centers")
++    if not np.isfinite(start).all() or not np.isfinite(future).all():
++        raise ValueError("Nonfinite vehicle center")
++    initial = np.broadcast_to(start, future[..., :1, :].shape)
++    with np.errstate(over="ignore"):
++        steps = np.diff(future, axis=-2, prepend=initial)
++        lengths = np.hypot(steps[..., 0], steps[..., 1]).sum(axis=-1)
++    if not np.isfinite(lengths).all():
++        raise ValueError("Nonfinite trajectory length")
++    return float(lengths) if lengths.ndim == 0 else lengths
++
++
++def freeze_lengths(center_now_xy, proposals_center_xy) -> Progress:
++    """Freeze the median length of all six raw proposals before filtering."""
++    import numpy as np
++
++    proposals = np.asarray(proposals_center_xy, dtype=float)
++    if proposals.shape != (K, N, 2):
++        raise ValueError("Expected six original trajectories of shape (6, 64, 2)")
++    context = freeze(trajectory_lengths_m(center_now_xy, proposals))
++    if not isfinite(context.reference_m):
++        raise ValueError("Nonfinite median length")
++    return context
++
++
++def score_lengths(context: Progress, center_now_xy, future_center_xy):
++    """Score timed paths against the same length reference, including after S–T."""
++    import numpy as np
++
++    if not context.available or not isfinite(context.reference_m):
++        raise ValueError("Expected a frozen length reference")
++    lengths = trajectory_lengths_m(center_now_xy, future_center_xy)
++    if np.ndim(lengths) == 0:
++        return context.score(lengths)
++    return np.fromiter(map(context.score, lengths.flat), dtype=float).reshape(lengths.shape)
+--- a/step_C/online_c02/navigation.py
++++ b/step_C/online_c02/navigation.py
+@@ -1,3 +1,3 @@
+-"""C01 route projection and map extraction, isolated from historical data readers."""
++"""Planning progress and map extraction, isolated from historical data readers."""
+ from common import check, np
+-from progress_score import from_waypoints, freeze
++from progress_score import freeze_lengths
+@@ -6,18 +6,4 @@
+ def route_progress(waypoints, now, centers):
+-    finite = np.isfinite(waypoints).all(1)
+-    n = int(finite.sum())
+-    if not np.array_equal(finite, np.arange(len(finite)) < n):
+-        why = "route_gap"
+-    elif n < 2:
+-        why = "short_route"
+-    elif np.any(
+-        (np.linalg.norm(np.diff(waypoints[:n], axis=0), axis=1) < 3.49)
+-        | (np.linalg.norm(np.diff(waypoints[:n], axis=0), axis=1) > 4.51)
+-    ):
+-        why = "bad_spacing"
+-    elif waypoints[1, 0] <= waypoints[0, 0]:
+-        why = "direction_not_forward"
+-    else:
+-        return from_waypoints(waypoints[:n, :2], now[:2], centers[..., :2])
+-    return freeze([None] * 6, [why] * 6)
++    """Keep the shared B-E API. The planning reference needs no waypoints."""
++    return freeze_lengths(np.asarray(now)[:2], np.asarray(centers)[..., :2])
+
+--- a/step_E/st_e02/planner.py
++++ b/step_E/st_e02/planner.py
+@@ -74,5 +74,4 @@
+             z["route"], self.w.off, z["xyz"] + z["rot"] @ self.w.off
+         )
+-        self.route = z["route"][np.isfinite(z["route"]).all(1), :2]
+         self.initial = dynamics.Initial(*z["state"])
+         self.times = dict(world=ms(t))
+@@ -121,14 +120,13 @@
+         self.tree[key + "_trace_hit_r"] = hit
+         cen = x + r @ self.w.off
+-        adv = (
+-            [
+-                progress_score.net_progress(self.route, self.w.off[:2], p[:, :2])[0]
+-                for p in cen
+-            ]
+-            if self.ctx.available
+-            else [None] * len(x)
+-        )
++        # Measure the realized 64 intervals, including the first and any waits.
++        # Filter bad schedules individually so they cannot invalidate the parent.
+         mask = ~((layer["om"] != 0) | (layer["rm"] != 0)).any(1)
+-        valid = mask & np.array([not self.ctx.available or f is not None for f in adv])
++        valid = mask & np.isfinite(cen[:, :, :2]).all(axis=(1, 2))
++        adv = np.full(len(cen), np.nan)
++        if valid.any():
++            adv[valid] = progress_score.trajectory_lengths_m(
++                self.w.off[:2], cen[valid, :, :2]
++            )
+         ids = np.where(valid)[0]
+         if commands is not None:
+@@ -195,5 +193,5 @@
+                 road_ok=int(road[i]),
+                 quality=sc.quality[j],
+-                advance=adv[i],
++                advance=float(adv[i]),
+                 source=key if commands is None else "SEARCH",
+                 eligible=int(not reject),
+--- a/step_E/online_de03/live.py
++++ b/step_E/online_de03/live.py
+@@ -206,4 +206,5 @@
+         size=size,
+         offset=offset.tolist(),
++        progress_version="xy_length_median_v1",
+         origins=origins(),
+         libraries=loaded,
+@@ -468,4 +469,5 @@
+             ready_ns=ready,
+             sha256=hard,
++            progress_version="xy_length_median_v1",
+             progress_ok=prog.available,
+             issues=prog.issues,

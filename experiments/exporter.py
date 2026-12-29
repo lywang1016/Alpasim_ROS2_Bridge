@@ -12,7 +12,9 @@ from collections import Counter
 
 import verify_release as v
 from a_pilot.common import require, digest
-from release import SPEC, SMOKE, PROTOCOL_ID, PROTOCOL, COLUMNS, ACCESS, head, pin, plan
+from release import (
+    SPEC, SMOKE, PROTOCOL_ID, PROTOCOL, COLUMNS, ACCESS, generation, head, pin, plan,
+)
 
 DICTIONARY = {
     r["column"]: r
@@ -299,7 +301,12 @@ def payload(root, rows, scenes, attempts, meta, issues):
         ),
         "output namespace",
     )
-    require(rows == plan(group, mode), "unscheduled rows")
+    expected = (
+        plan(group, mode, version=generation(rows[0]))
+        if mode == "SMOKE"
+        else plan(group, mode)
+    )
+    require(rows == expected, "unscheduled rows")
     dispatch = {r["scene_id"]: r for r in rows}
     by_scene = {s["scene_id"]: s for s in scenes}
     require(
@@ -365,18 +372,18 @@ def payload(root, rows, scenes, attempts, meta, issues):
         for s in sorted(scenes, key=lambda x: x["scene_id"])
     ]
     status = "COMPLETE" if not issues and len(scenes) == len(rows) else "PARTIAL"
+    description = METHODS[group]
+    if "progress_version" in rows[0]:
+        description += "，DE07 按原六条车身中心 XY 弧长中位数计算规划进度"
+    if "final_version" in rows[0]:
+        description += "，DE06 原始父轨迹与完整优化池统一终选，必要时受约束减速"
     run = dict(
         schema=SPEC["schema"],
         mode=mode,
         group=group,
         status=status,
         method=SPEC["groups"][group],
-        description=METHODS[group]
-        + (
-            "，DE06 原始父轨迹与完整优化池统一终选，必要时受约束减速"
-            if group in "DE"
-            else ""
-        ),
+        description=description,
         run_id=pin([mode, group, meta["commit"], [a["attempt_id"] for a in attempts]])[
             :24
         ],
@@ -403,8 +410,9 @@ def payload(root, rows, scenes, attempts, meta, issues):
         seed_policy=PROTOCOL["seed"],
         randomness="session seed + inference_count，逐步 CPU/CUDA 状态在 NAS",
     )
-    if group in "DE":
-        run["final_version"] = rows[0]["final_version"]
+    for key in ("final_version", "progress_version"):
+        if key in rows[0]:
+            run[key] = rows[0][key]
     cost = packed_cost(scenes, attempts, meta["hardware"])
     row, audit = aggregate(run, scenes, attempts, cost, issues)
     checks = dict(
@@ -441,7 +449,7 @@ def payload(root, rows, scenes, attempts, meta, issues):
         run["status"] = "PARTIAL"
     text = f"""# AE01.1 {group} · {mode} · {run["status"]}
 
-{METHODS[group]}。覆盖 {len(scenes)}/{len(rows)}，技术失败 {row["Q"]}，未解决 {row["T"]}，有证据的 AR 事件 {row["AR"]}，提前结束 {row["R"]}。
+{description}。覆盖 {len(scenes)}/{len(rows)}，技术失败 {row["Q"]}，未解决 {row["T"]}，有证据的 AR 事件 {row["AR"]}，提前结束 {row["R"]}。
 官方同窗 U 均值 {row["X"]}，计分窗有责或驶离 {row["AA"]}，驾驶全窗有责或驶离 {row["AO"]}，全窗任意接触 {row["AL"]}。
 驾驶 RPC {row["FH"]} 次，P95 {row["FL"]} ms，分配 {row["GB"]} GPU·h，结果 {row["GC"]} GiB。
 正常驾驶的计分可在共同终点前结束，安全窗保留末状态。无有效输出会提前结束，保留其决策前缀、成本与未发控证据，不补分，整组进入 PARTIAL。发控不含末节点。优化计时嵌套见 cost.json。

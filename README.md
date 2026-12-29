@@ -2,7 +2,7 @@
 
 ## AE01 学校部署与 A–E 闭环
 
-发布接口为 AE01.1，D/E 的终选版本为 **DE06**。研究代码在本仓库，运行时使用独立的官方 AlpaSim。学校 Blackwell 6000 是正式运行目标，家用机仅验证开发样本。A–E 不需要 ROS 2。初始化默认只做准备和检查。带组名的正式命令会启动真实仿真。
+发布接口为 AE01.1。B–E 使用 **DE07 规划进度**，D/E 保留 **DE06 统一终选**。研究代码在本仓库，运行时使用独立的官方 AlpaSim。学校 Blackwell 6000 是正式运行目标。A–E 不需要 ROS 2。初始化默认只做准备和检查。带组名的正式命令会启动真实仿真。
 
 | 组 | 每场从本组实际状态重新生成六条候选 | 正式交付 |
 |---|---|---|
@@ -12,9 +12,15 @@
 | [D](step_D/README.md) | 本场 21 帧恒速度外推，六选一，按需 STOMP R2.7、S–T E02.2 调速，DE06 统一终选 | D_441_Return.zip |
 | [E](step_E/README.md) | 本场记录非自车未来，六选一，按需 STOMP R2.7、S–T E02.2 调速，DE06 统一终选 | E_441_Return.zip |
 
+### DE07 如何计算规划进度
+
+B–E 在筛选前按 SDK 原顺序计算六条候选的车身中心 XY 弧长，含当前点到首个未来点的共 64 段。用六条弧长的中位数冻结本次决策的基准。D/E 的优化、停车和制动方案都用 6.4 秒内实际走过的长度复评，沿用同一基准。规划进度不依赖导航投影。A、官方 U 和实际沿路线净进度的评价口径保持不变。
+
+新包的 `run.json` 和逐步记录标记 `progress_version=xy_length_median_v1`。B–E 的方法指纹与旧版分开。公式、[部署和 CPU 验证](experiments/README.md#de07-规划进度)及旧版读回规则见运行说明。
+
 ### DE06 如何选择下发参考
 
-1. D/E 各自按 DE05 的 F、S₂、Q 选出原始父轨迹 P。保持六条的进度基准、P 的时间、位姿及索引不变。原有触发与搜索预算不变。
+1. D/E 各自按 F、S₂、Q 选出原始父轨迹 P。Q 中的进度项使用 DE07。保持六条的进度基准、P 的时间、位姿及索引不变。原有触发与搜索预算不变。
 2. 将 P 与本次生成的全部完整可信方案放在同一环境下评分。按 F、S₂、Q 依次比较，完全同分保 P，其余同分保留最早生成者。优化没有可用结果时 P 仍参与。已知的 0.5 m 道路缓冲触碰、原始越界或障碍重叠参与评分并单独记录。未知支撑不能作为净空。
 3. 仅当普通池含 P 全部 F=0，才按实测初速、加速度、转向和路径长度尝试受约束减速。加入制动候选后仍全不可行时，标记 `all_F0`，向原生 MPC 下发排序最高的完整参考。此规则只限 AlpaSim 仿真，F=1 也不保证安全或求解成功。终点只诊断。
 
@@ -68,21 +74,23 @@ bash experiments/setup_school.sh
 
 ### 拉取、精确复现与到机自检
 
-已有干净的本人仓库 main 使用以下命令。核对远端和验收包中的提交，不在有本机改动的分支合并。机器配置未变且已验证时可以直接运行组入口。
+已有仓库先确认工作区干净，`origin` 指向本人仓库。仅快进本地 main。初次到机或缺少资源时执行 `bash experiments/setup_school.sh`。已完成初始化且配置未变时可用 `--check` 核验。
 
 ```bash
 git status --short --branch
 git remote get-url origin
-git pull --ff-only origin main
+GIT_LFS_SKIP_SMUDGE=1 git switch main
+GIT_LFS_SKIP_SMUDGE=1 git pull --ff-only origin main
 git rev-parse HEAD
 git ls-remote origin refs/heads/main
+unset CUDA_VISIBLE_DEVICES
 bash experiments/setup_school.sh --check
 ```
 
-未来 main 前进后，`RELEASE_SHA` 取验收包 `git/release.head` 中完整值。需要精确复现时，另建工作树并复用机器配置。
+正式开跑前记录 `git rev-parse HEAD` 的完整 40 位 SHA。五组使用同一提交，中途不要更新。未来 main 前进后，需要精确复现时，可用发布时记录的 SHA 另建工作树并复用机器配置。
 
 ```bash
-RELEASE_SHA=$(cat "$RELEASE_RETURN/git/release.head")
+read -r -p "发布提交的完整 SHA " RELEASE_SHA
 GIT_LFS_SKIP_SMUDGE=1 git worktree add --detach "../AE01-$RELEASE_SHA" "$RELEASE_SHA"
 cp -n experiments/machine.local.toml "../AE01-$RELEASE_SHA/experiments/"
 cd "../AE01-$RELEASE_SHA"
@@ -96,6 +104,11 @@ bash experiments/setup_school.sh --check
 plans=$(mktemp -d)
 for group in A B C D E; do bash experiments/run_full.sh "$group" --dry-run > "$plans/$group.csv"; done
 python3 -B experiments/verify_release.py --plans "$plans"
+```
+
+以下可选命令会启动真实开发场景，仅在允许闭环验证时使用。
+
+```bash
 bash experiments/setup_school.sh --check --smoke
 ```
 

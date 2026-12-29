@@ -4,7 +4,7 @@ import argparse
 import re
 from pathlib import Path
 
-from release import plan, require, clean, pin
+from release import generation, plan, require, clean, pin
 from environment import config
 from tools.check_storage import inspect
 from school import exclusive, LOCAL
@@ -20,18 +20,21 @@ def readback(group, commits, out, settings):
     def guard():
         inspect(s, expected_id=mid, read_only=True)
 
-    rows = plan(group, "SMOKE")
+    rows = None
     roots = []
     for sha in commits:
         require(re.fullmatch("[0-9a-f]{40}", sha) is not None, "full SHA only")
         root = s["archive"] / "SMOKE" / sha / group
         require(root.resolve(strict=True) == root, "no remapped SMOKE path")
         identity = readj(root / "identity.json")
+        dispatch = readj(root / "dispatch.json")
+        if rows is None:
+            rows = plan(group, "SMOKE", version=generation(dispatch[0]))
         require(
             identity["commit"] == sha
             and identity["mode"] == "SMOKE"
             and identity["group"] == group
-            and readj(root / "dispatch.json") == rows
+            and dispatch == rows
             and identity["plan"] == pin(rows),
             "development provenance",
         )

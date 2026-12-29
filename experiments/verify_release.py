@@ -183,9 +183,15 @@ def main():
     spec, base, cols = reference()
     print("Contract checked: 441 scenes (177 + 264), 183 input fields")
     if args.plans:
+        keys = set()
         for g in GROUPS:
-            check_scenes(as_csv((args.plans / f"{g}.csv").read_bytes()), base, g)
-        print("A-E plan keys checked (5 x 441). No simulation executed.")
+            rows = as_csv((args.plans / f"{g}.csv").read_bytes())
+            check_scenes(rows, base, g)
+            for row in rows:
+                key = row["key"]
+                check(key and key not in keys, f"{g} missing or duplicate dispatch key")
+                keys.add(key)
+        print(f"A-E plans checked: {len(keys)} unique keys (5 x 441). No simulation executed.")
     elif args.package or args.synthetic:
         g, mode = verify_package(args.package or args.synthetic, spec, base, cols,
                                  synthetic=bool(args.synthetic))

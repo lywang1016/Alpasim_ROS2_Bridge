@@ -62,7 +62,7 @@ class SimulationCases(unittest.TestCase):
         z, static, s, ctx = fixture(**kw)
         dec, p = run(z, static, no_fit, s, ctx)
         self.assertIs(p.ctx, ctx)
-        self.assertFalse(ctx.available)
+        self.assertAlmostEqual(ctx.reference_m, z["xyz"][0, -1, 0])
         self.assertEqual(dec.output["plan_hash"], p.diagnostics["DE06"]["out_hash"])
         return dec, p.diagnostics["DE06"]
 

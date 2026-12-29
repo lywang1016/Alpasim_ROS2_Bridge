@@ -51,12 +51,35 @@ PROTOCOL_ID = pin(PROTOCOL)
 RELEASE = readj(HERE / "release.lock.json")
 DE06 = readj(HERE / "contract/de06.json")
 PATCH = ROOT / "step_E/online_de06/bind.patch"
+DE07 = readj(HERE / "contract/de07.json")
+PROGRESS_PATCH = ROOT / "step_C/online_c02/progress_runtime.patch"
 
 
-def runtime_files(group, *, legacy=False):
+def generation(record):
+    """Identify the deployment from the two independent method markers."""
+    group = record["group"]
+    if "final_version" in record:
+        require(
+            group in "DE" and record["final_version"] == DE06["version"],
+            "final version",
+        )
+    if "progress_version" in record:
+        require(
+            record["progress_version"] == DE07["version"]
+            and (group in "BC" or "final_version" in record),
+            "progress version",
+        )
+        return "DE07"
+    return "DE06" if "final_version" in record else "DE05"
+
+
+def runtime_files(group, *, version="DE07"):
+    require(version in ("DE05", "DE06", "DE07"), "unknown deployment")
     files = SPEC["de05_active_" + MODE[group]]
-    if group in "DE" and not legacy:
-        return files | DE06["files"]
+    if group in "DE" and version != "DE05":
+        files = files | DE06["files"]
+    if version == "DE07":
+        files = files | DE07["files"]["DE" if group in "DE" else "BC"]
     return files
 
 
@@ -79,6 +102,7 @@ def check_sources():
         (HERE / "contract/overlays.json", "overlays"),
         (HERE / "sources.json", "deployment"),
         (HERE / "contract/de06.json", "de06"),
+        (HERE / "contract/de07.json", "de07"),
         (DEV, "smoke"),
     ):
         require(digest(file) == RELEASE[key], "Release drift: " + key)
@@ -119,6 +143,11 @@ def check_sources():
     require(
         DE06["version"] == "DE06" and digest(PATCH) == DE06["patch"],
         "DE06 binding drift",
+    )
+    require(
+        DE07["version"] == "xy_length_median_v1"
+        and digest(PROGRESS_PATCH) == DE07["patch"],
+        "DE07 progress drift",
     )
     for name, sha in DE06["files"].items():
         if name not in sources["D"]:
@@ -165,7 +194,7 @@ def clean():
     return head()
 
 
-def plan(group, mode, *, legacy=False):
+def plan(group, mode, *, version="DE07"):
     check_sources()
     require(
         mode in ("SMOKE", "FORMAL", "SYNTHETIC") and group in METHODS, "dispatch mode"
@@ -173,7 +202,7 @@ def plan(group, mode, *, legacy=False):
     world = "A" if group == "A" else MODE[group]
     method = METHODS[group]
     implementation = (
-        runtime_files(group, legacy=legacy) if world != "A" else COMMON["model"]
+        runtime_files(group, version=version) if world != "A" else COMMON["model"]
     )
     method_id = pin([method, world, ACCESS[group], implementation, PROTOCOL_ID])
     rows = []
@@ -191,8 +220,10 @@ def plan(group, mode, *, legacy=False):
             replicate=1,
         )
         # The driver treats zero as a request for a fresh random draw.
-        if group in "DE" and not legacy:
+        if group in "DE" and version != "DE05":
             identity["final_version"] = DE06["version"]
+        if group != "A" and version == "DE07":
+            identity["progress_version"] = DE07["version"]
         seed = int(pin([sid, 1])[:8], 16) % (2**31 - 1) + 1
         rows.append(
             dict(

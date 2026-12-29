@@ -13,6 +13,7 @@ from release import (
     plan,
     require,
     pin,
+    generation,
     runtime_files,
 )
 import verify_release as v
@@ -136,7 +137,14 @@ def verify_scene(s, r):
     g = r["group"]
     if g != "A":
         loaded = s["modules"]["loaded"]
-        frozen = runtime_files(g, legacy="final_version" not in r)
+        frozen = runtime_files(g, version=generation(r))
+        require(
+            all(
+                p.get("progress_version") == r.get("progress_version")
+                for p in s["steps"]
+            ),
+            "step progress version",
+        )
         require(
             all(loaded[k] == d for k, d in frozen.items())
             and (("step_C/online_c02/source.py" in loaded) == (g in "CE")),
@@ -218,10 +226,11 @@ def check(path, expected_mode=None):
         expected_mode in (None, mode) and run["protocol_id"] == PROTOCOL_ID,
         "mode or protocol",
     )
-    rows = plan(g, mode, legacy="final_version" not in run)
+    rows = plan(g, mode, version=generation(run))
     require(
-        run.get("final_version") == rows[0].get("final_version"),
-        "final method mismatch",
+        run.get("final_version") == rows[0].get("final_version")
+        and run.get("progress_version") == rows[0].get("progress_version"),
+        "method version mismatch",
     )
     indexed = {r["scene_id"]: r for r in rows}
     require(len({s["scene_id"] for s in scenes}) == len(scenes), "duplicate")

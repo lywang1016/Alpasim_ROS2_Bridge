@@ -11,7 +11,7 @@ from a_pilot.common import readj, require, digest, safe, one
 from a_pilot.qc_restore import read_csv
 from a_pilot.native import layout, messages
 from experiment import COMMON, model_protocol
-from release import HERE, SPEC, pin, head
+from release import HERE, SPEC, generation, pin, head
 from readback import delivered, check_source, lines
 from step_E.score_de05.independent import stop_record
 from exporter import REASONS, DICTIONARY, payload, write_zip
@@ -230,9 +230,7 @@ def derive(job, out, row, attempt, meta):
         and setup["requested_seed"] == row["seed"],
         "launch config",
     )
-    require(
-        setup.get("final_version") == row.get("final_version"), "deployed final method"
-    )
+    require(generation(setup) == generation(row), "deployed method")
     stop = (
         readj(job / "live/no_output.json")
         if attempt["state"] == "NO_VALID_OUTPUT"

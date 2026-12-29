@@ -1,4 +1,4 @@
-# AE01.1 运行与复核 · D/E 终选 DE06
+# AE01.1 运行与复核 · B–E 进度 DE07 与 D/E 终选 DE06
 
 [学校初始化、五条独立命令与取包](../README.md)。所有命令从仓库根目录执行。只在学校授权启动正式实验时使用无选项的组命令。
 
@@ -16,11 +16,33 @@
 - `exporter.py` 只导出必要明细与索引。同卷创建、验证、原子公布，拒绝覆盖内容不同的已有包。`check_package.py` 重算 183 列并检查逐步证据，正式 COMPLETE 包再过随契约的 `verify_release.py`。归档中的 `checks.json`、包外 `analysis/<SHA>/evaluation-*/validation.json` 和同级 ZIP 校验值用于定位。人工审核 V、EY 不自动填写。规则机会不足时查 `coverage`、`missing` 和字段分母。当前未接入可靠路权/放行和任务终点成功定义。额外编码或独立 BEV 解码未启用。分段耗时不要相加。
 - `FORMAL` 只从当前签收目录进入，`SMOKE` 和 `SYNTHETIC` 不共享正式输出或选择器入口。全场驾驶失败照常计权。存在不完整证据时保留失败索引和 PARTIAL，不能按驾驶成绩补跑。恢复前确认历史容器都已退出且 NAS 未掉挂。终端状态非零时先读具体故障，不删除既有命令与封存。
 
+## DE07 规划进度
+
+部署器先核对 `sources.json`，仅对 D/E 应用 [DE06 绑定补丁](../step_E/online_de06/bind.patch)，再对 B–E 的临时运行目录应用 [DE07 进度补丁](../step_C/online_c02/progress_runtime.patch)。每一步都核验完整文件清单及摘要。见 [DE06 锁](contract/de06.json) 和 [DE07 锁](contract/de07.json)。A 保持原生选择和原方法指纹。
+
+每个决策先按 SDK 原顺序取六条原始候选。当前车身中心为 `off`，未来中心为 `xyz + rot @ off`。取 XY，计入当前点到首个未来点，共 64 段。以米为单位，在任何筛选前冻结一次基准。
+
+```text
+L_i   = sum(norm(c_i[k] - c_i[k-1]) for k in 1..64)
+L_ref = median(L_1, ..., L_6)
+score = clip(1 - max(0, L_ref - L) / max(L_ref, 1.0), 0, 1)
+```
+
+当基准为零时所有候选得 1。D/E 在同一基准下按 6.4 秒内的时序位姿复评，包括部分行驶、停车和制动。导航仍供 Edge 使用。S v2 其余项、0.5 m 缓冲、搜索参数、官方 U 和沿路线净进度评价不变。
+
+`run.json`、启动记录及逐步选择记录使用 `progress_version=xy_length_median_v1`。读回核对真实部署摘要、六条原始弧长及得分，包括终点诊断。D/E 另外核对完整终选池。旧包按其原始部署和投影规则解读，禁止混用版本或续跑不同版本的场次键。
+
+最小 CPU 检查需要 Python 3.11+、NumPy、SciPy、PyYAML 和 GNU patch。它在临时目录验证四组运行源码，检查原始六选一、优化复评和独立读回，无需 GPU、容器、历史实验、下载任务包或机器配置。
+
+```bash
+PYTHONPATH="$PWD/experiments:$PWD/step_A:$PWD" python3 -B experiments/tests/test_de07.py -v
+```
+
 ## DE06 的两次选择
 
-先查 [部署锁](contract/de06.json) 和 `run.json` 的 `final_version`。D/E 的方法指纹、场次键和版本目录独立于旧版。A/B/C 保持原方法。部署器先校验 `sources.json` 中 DE05 每个源文件的摘要，再仅在 D/E 的临时目录使用 [绑定补丁](../step_E/online_de06/bind.patch)，把实时入口接到 [统一终选](../step_E/online_de06/selection.py)，并让规划器接收首轮进度对象。以实际只读挂载、导入来源和文件摘要为准。
+D/E 在 `run.json` 中另记 `final_version=DE06`。实时入口把首轮进度对象交给[统一终选](../step_E/online_de06/selection.py)。B/C 在六选一后直接交付，不进入优化池。以实际只读挂载、导入来源和文件摘要为准。
 
-1. 首轮六选一保持 DE05 的 F、S₂、Q、原选优先和索引破平。原六条确定唯一的进度基准及可用性。P 保存原始位姿、索引、时钟和哈希。其余五条不进入终选。道路条件或六条全不可行时仍按原有条件调用 STOMP R2.7，S–T E02.2 生成完整速度时序。
+1. 首轮六选一按 F、S₂、Q、原选优先和索引破平。Q 使用 DE07 规划进度。P 保存原始位姿、索引、时钟和哈希。其余五条不进入终选。道路条件或六条全不可行时仍按原有条件调用 STOMP R2.7，S–T E02.2 生成完整速度时序。
 2. 在旧分支缩减前保留所有有完整时序且可评分的 G/Z0、S–T 方案。P 和这些方案使用同一初态、同一组 BEV、导航和进度基准。按 [全精度顺序](../step_E/online_de06/order.py) 比较 F、S₂、Q，同分保 P，余者按生成顺序。重复哈希保留来源。0.5 m 缓冲触碰与原始接触分列，稠密道路前缀记录起点、恢复和复触。已知道路和障碍风险进入冻结评分。旧 `eligible`、`road_ok`、`introduced_raw` 只用于追溯。无解时仍可选 P。缺图、时钟错位、损坏和软件故障不得作为正常无解。
 3. 普通候选含 P 全 F=0 时，才用实测速度、加速度和转角尝试受约束减速。完整制动方案同池评分，无法形成时记录 `brake_error`。若最终仍全 F=0，保留 `all_F0` 并发出全池最高分参考。此策略仅用于仿真。完整可信 P、输入和运行链路正常的非终端决策只发一条，终点不发。实际 MPC 收到、失败、沿用分别核验。
 

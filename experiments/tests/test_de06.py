@@ -57,15 +57,21 @@ class Selection(unittest.TestCase):
 
     def test_generations_do_not_share_claims(self):
         for g in "ABCDE":
-            old = plan(g, "SMOKE", legacy=True)
+            old = plan(g, "SMOKE", version="DE05")
+            previous = plan(g, "SMOKE", version="DE06")
             current = plan(g, "SMOKE")
-            self.assertEqual(old == current, g in "ABC")
-            for a, b in zip(old, current, strict=True):
-                for key in ("seed", "protocol_id", "uuid", "asset_commit"):
-                    self.assertEqual(a[key], b[key])
-                if g in "DE":
-                    self.assertNotEqual(a["key"], b["key"])
-                    self.assertNotEqual(a["method_id"], b["method_id"])
+            self.assertEqual(old == previous, g in "ABC")
+            self.assertEqual(previous == current, g == "A")
+            for before, after, changed in (
+                (old, previous, "DE"),
+                (previous, current, "BCDE"),
+            ):
+                for a, b in zip(before, after, strict=True):
+                    for key in ("seed", "protocol_id", "uuid", "asset_commit"):
+                        self.assertEqual(a[key], b[key])
+                    if g in changed:
+                        self.assertNotEqual(a["key"], b["key"])
+                        self.assertNotEqual(a["method_id"], b["method_id"])
 
     @unittest.skipUnless("AE01_NATIVE" in os.environ, "needs native checkout")
     def test_real_de06_kinematics(self):

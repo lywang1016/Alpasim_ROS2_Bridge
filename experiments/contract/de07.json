@@ -1,0 +1,18 @@
+{
+  "version": "xy_length_median_v1",
+  "patch": "a1024f6c73f2e176fe08e422f91f59e4f578e743dd484db8e0903632e1680503",
+  "files": {
+    "BC": {
+      "progress_score.py": "35ecf0a0762d520e3f6c6cb38a9ea36a556894161ed37cbaf8e758eb5541fc02",
+      "step_C/online_c02/navigation.py": "743728c26d08c31e088148354db0a7b7a5339824d465ebf29237b8cd3e56c307",
+      "step_E/st_e02/planner.py": "9d6e1b94797f97c8fa157bf1dd8cf0f096f62bbd223b0fa8132a5cd3aa32fd5c",
+      "step_E/online_de03/live.py": "a4e8c152a2a79a2badec4f1402c9a1c17a12ca1346789a20f6cabd6d54142aec"
+    },
+    "DE": {
+      "progress_score.py": "35ecf0a0762d520e3f6c6cb38a9ea36a556894161ed37cbaf8e758eb5541fc02",
+      "step_C/online_c02/navigation.py": "743728c26d08c31e088148354db0a7b7a5339824d465ebf29237b8cd3e56c307",
+      "step_E/st_e02/planner.py": "083bf5e41881e1154d6015c5230b2a2adc0b6b3998f52b5845844a74f6e35140",
+      "step_E/online_de03/live.py": "f631fbf3705fc2e55dda9ef8971cec40abafef00f40c548afd0ce13b06a3371a"
+    }
+  }
+}

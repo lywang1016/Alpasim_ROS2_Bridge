@@ -11,8 +11,8 @@ from a_pilot.native import messages, payload_hash
 from a_pilot.telemetry import records, quat_error
 from scipy.spatial.transform import Rotation
 from step_E.score_de05.independent import metrics, quality, close, plans
-from release import HERE, SPEC, pin, runtime_files
-from step_E.online_de06.review import inspect_pool
+from release import HERE, SPEC, generation, pin, runtime_files
+from step_E.online_de06.review import check_length_progress, inspect_pool
 
 
 def lines(file):
@@ -63,9 +63,9 @@ def check_source(job, group, *, stopped=False, development=False):
         settings["overlays"] == readj(HERE / "contract/overlays.json")[mode],
         "native hook byte drift",
     )
-    unified = settings.get("final_version") == "DE06"
-    require(not unified or group in "DE", "unauthorized final selector")
-    spec = runtime_files(group, legacy=not unified)
+    version = generation(settings)
+    unified = "final_version" in settings
+    spec = runtime_files(group, version=version)
     require(
         m is None or m["runtime-0"]["/opt/de03"] == [str(job / "extension"), False],
         "extension not mounted read-only",
@@ -82,9 +82,7 @@ def check_source(job, group, *, stopped=False, development=False):
         "runtime file drift",
     )
     start = readj(job / "live/start.json")
-    require(
-        start.get("final_version") == settings.get("final_version"), "final version"
-    )
+    require(generation(start) == version, "deployed method mismatch")
     done = None if stopped else readj(job / "live/complete.json")
     require(
         start["mode"] == mode
@@ -124,7 +122,7 @@ def check_source(job, group, *, stopped=False, development=False):
     )
 
 
-def selector(live, g, f, sd, edge, terminal):
+def selector(live, g, f, sd, edge, terminal, offset):
     i = f["step"]
     path = live / f"choice_{i:03d}.npz"
     require(f["sha256"] == digest(path), "choice digest")
@@ -168,8 +166,12 @@ def selector(live, g, f, sd, edge, terminal):
             hook_ms=(f["frozen_ns"] - f["input_ns"]) / 1e6,
         )
         require(row["rank_ms"] >= 0, "timing overlap")
+        if "progress_version" in f:
+            row["progress_version"] = f["progress_version"]
         search = live / f"search_{i:03d}.json"
         if terminal or g in "BC":
+            if "progress_version" in f:
+                check_length_progress(a, f, offset)
             require(
                 not search.exists() and f["method"] == (None if terminal else "P"),
                 "pure selection",
@@ -201,8 +203,7 @@ def selector(live, g, f, sd, edge, terminal):
                 audit = meta["metrics"]["DE06"]
                 results = results | {"OUT": audit["old_output"]}
                 method = audit["old_method"]
-                off = np.asarray(readj(live / "start.json")["offset"][:3])
-                row.update(inspect_pool(a, tree, meta, f, off))
+                row.update(inspect_pool(a, tree, meta, f, offset))
             n = plans(
                 tree,
                 results,
@@ -307,9 +308,11 @@ def delivered(job, g, clock, *, stop=None):
     if g != "A":
         choices = lines(live / "choices.jsonl")
         require(len(choices) == len(ticks), "selection count")
-        version = readj(live / "start.json").get("final_version")
+        start = readj(live / "start.json")
+        version = generation(start)
+        offset = np.asarray(start["offset"][:3], dtype=float)
         require(
-            all(c.get("final_version") == version for c in choices),
+            all(generation(c) == version for c in choices),
             "mixed selector versions",
         )
         sent = lines(live / "sent.jsonl")
@@ -388,7 +391,7 @@ def delivered(job, g, clock, *, stop=None):
                         f["input_end_us"] == t + 6400000 <= clock["source_last"],
                         "recorded access",
                     )
-                stats, x, r = selector(live, g, f, sd, edge, terminal)
+                stats, x, r = selector(live, g, f, sd, edge, terminal, offset)
                 require(
                     (f["method"] == "NO_VALID_OUTPUT")
                     == (stop is not None and t == last),
@@ -411,7 +414,7 @@ def delivered(job, g, clock, *, stop=None):
         else:
             pos = np.linalg.norm(x - plan.positions[1:], axis=1).max()
             rad = quat_error(Rotation.from_matrix(r).as_quat(), plan.quaternions[1:])
-            if version == "DE06":
+            if start.get("final_version") == "DE06":
                 require(
                     np.linalg.norm(plan.positions[0]) < 0.001
                     and Rotation.from_quat(plan.quaternions[0]).magnitude() < 0.001,

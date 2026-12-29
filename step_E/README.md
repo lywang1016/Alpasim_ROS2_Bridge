@@ -1,8 +1,10 @@
 # Step E · 单条获选路径的 STOMP 空间优化与 S–T 调速
 
-## AE01.1 正式入口 · DE06
+## AE01.1 正式入口 · DE07 进度与 DE06 终选
 
-E 只向规划器开放本场记录中的非自车未来，不读取未来自车或 C 的结果。先按 DE05 的 F、S₂、Q 六选一，保留原选优先和索引破平。按原条件调用 STOMP R2.7，使用 S–T E02.2 调速。[DE06](online_de06/selection.py) 在分支缩减前保留全部完整可信时序，与原始 P 在同一环境和六条的进度基准下按 F、S₂、Q 终选。完全同分保 P，其他同分按生成顺序。
+E 只向规划器开放本场记录中的非自车未来，不读取未来自车或 C 的结果。先按 F、S₂、Q 六选一，保留原选优先和索引破平。按原条件调用 STOMP R2.7，使用 S–T E02.2 调速。[DE06](online_de06/selection.py) 在分支缩减前保留全部完整可信时序，与原始 P 在同一环境下按 F、S₂、Q 终选。完全同分保 P，其他同分按生成顺序。
+
+[DE07 规划进度](../experiments/README.md#de07-规划进度) 在筛选前冻结六条原始候选的车身中心 XY 弧长中位数。优化、停车与制动按 6.4 秒内实际走过的弧长复评，沿用这一基准。
 
 0.5 m 缓冲触碰与原始道路和障碍接触分开记录。已知风险进入评分，未恢复的触线不再单独淘汰 P 或优化轨迹。未知地图不能当成可通行。正常无解时 P 仍参与。仅在普通池含 P 全 F=0 时按真实初态尝试受约束减速。仍全不可行时仅在仿真中下发最高分参考并标记 `all_F0`。终点只诊断。
 
@@ -14,7 +16,7 @@ bash experiments/run_full.sh E --smoke
 bash experiments/run_full.sh E
 ```
 
-按[离线测试和独立复核](../experiments/README.md)检查完整候选与 MPC 实收。开发包在 `<archive>/SMOKE/<采集SHA>/E/analysis/<分析SHA>/E_SMOKE.zip`。旧包按 DE05 规则读回，旧 `NO_VALID_OUTPUT` 不改写。DC–DF 退出报告，兼容位为 null。开发小样不计正式成绩。
+按[离线测试和独立复核](../experiments/README.md)检查完整候选与 MPC 实收。开发包在 `<archive>/SMOKE/<采集SHA>/E/analysis/<分析SHA>/E_SMOKE.zip`。旧包按各自部署版本读回，旧 `NO_VALID_OUTPUT` 不改写。DC–DF 退出报告，兼容位为 null。开发小样不计正式成绩。
 
 ---
 
