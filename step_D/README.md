@@ -1,5 +1,35 @@
-# Step D · 当前和历史 BEV 速度优化
+# Step D · 历史交通外推下的路径与速度优化
 
-**预留目录，算法尚未实现。** 以 B 选中的路径为初值，沿同一几何路径优化速度。仅使用当前和历史信息。记录初始轨迹、动力学约束、预算、停止条件、耗时和回退。
+## AE01 正式入口
 
-本组的实现、配置、测试和运行说明均在本目录维护。后续添加可复现命令、输入输出契约和版本记录。固定候选回放与重新闭环分开报告。共用 [A 组评价约定](../step_A/docs/protocol.md)，不得改写其他组历史结果。
+从本场当前及过去两秒恒速度外推，S v2 DE05 选轨，按道路条件或全不可行触发 STOMP R2.7，S–T E02.2 调速、复评与终选。独立运行，无需 B 结果。
+
+从[仓库根目录](../README.md)使用 `bash experiments/setup_school.sh` 完成一次初始化。以下命令依次为计划、两版开发小样和该组正式 441 场，按需单独选择。正式结果为 `D_441_Return.zip`。版本、续跑与核验见[部署说明](../experiments/README.md)。
+
+```bash
+bash experiments/run_full.sh D --dry-run
+bash experiments/run_full.sh D --smoke
+bash experiments/run_full.sh D
+```
+
+---
+
+## 历史开发与复现记录
+
+以下为当时的版本、结论和开发命令。学校正式运行以上述 AE01 入口为准。
+
+[online_de03/entry.py](online_de03/entry.py) 只从 B02 会话获取当前父计划和唯一预测快照。每场独立预热 20 帧。入口接收已提交的本步后轴、六条 SDK 轨迹及实测状态。沿用 B01 世界平面恒速预测和 S v1，由 [共享实现](../step_E/online_de03/README.md) 按道路条件决定是否调用 R2.7，再在同一个快照上运行一次 E02.2。MPC 始终通过原生参考轨迹接收结果。
+
+运行时包只保留时钟、静态地图、当前帧、历史、快照、栅格、评分与优化依赖。D 不加载交通回放类。仿真器负责推进记录交通，提交端只传当帧 ID、位姿、尺寸及语义。独立读回在封存后重建历史、复算当前输出，并单列记录未来诊断。
+
+- 在 Bridge 根目录运行 `bash step_E/online_de03/run.sh new` 会先执行 E 再执行 D。两组使用相同的五场顺序与评价截止点。
+- 在已有批次的 `P` 和 `D` 环境下运行 `bash step_E/online_de03/run.sh resume` 会跳过已完成的场景。`bash step_E/online_de03/run.sh audit D-S2` 只复核指定原始会话。
+- [prefix.py](online_de03/prefix.py) 用 B02 首场验证缺帧、重复帧和未来后缀变更。完整前置条件、证据文件和复现方式见 [共用说明](../step_E/online_de03/README.md)。
+
+## DE04 · S v2
+
+[因果输入与批次顺序](online_de04/protocol.py) 采用独立版本。[运行与独立验收](../step_E/score_de04/README.md)说明分组、场景、输入隔离和逐帧证据。保留上述 v1 复现入口。
+
+## DE05 · 统一道路缓冲判据
+
+[十二场白名单](online_de05/protocol.py)规定按 S5、S4、S2 顺序各执行 B、C、D、E。D 延用因果外推和按需优化，禁止载入记录未来源。 运行入口见 [DE05](../step_E/score_de05/README.md)。

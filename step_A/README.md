@@ -1,5 +1,23 @@
 # A 组 · 原生 Alpamayo2-Edge 闭环基线
 
+## AE01 正式入口
+
+官方 Edge 原生 CLOSEST_LATERAL 选择，原生 MPC 发控。隔离挂接仅采集与执行统一截止。旧 P1 计划和 HOME_REFERENCE_ONLY 保留用于历史复现。
+
+从[仓库根目录](../README.md)使用 `bash experiments/setup_school.sh` 完成一次初始化。以下命令依次为计划、两版开发小样和该组正式 441 场，按需单独选择。正式结果为 `A_441_Return.zip`。版本、续跑与核验见[部署说明](../experiments/README.md)。
+
+```bash
+bash experiments/run_full.sh A --dry-run
+bash experiments/run_full.sh A --smoke
+bash experiments/run_full.sh A
+```
+
+---
+
+## 历史开发与复现记录
+
+以下为当时的版本、结论和开发命令。学校正式运行以上述 AE01 入口为准。
+
 正式实验统一在学校 Blackwell 6000 服务器上进行。**目前已完成家庭离线验收。学校先验收机器和两版开发样本，收到正式指令后再启动 P1。** 这里使用独立官方 AlpaSim，运行 A 无需 ROS 2、家庭采集目录、旧 runs 或回传压缩包。
 
 | 位置 | 职责 |

@@ -1,16 +1,121 @@
 # AlpaSim ROS 2 Bridge
 
-## 驾驶规划研究目录
+## AE01 学校部署与 A–E 闭环
 
-项目使用独立的官方 AlpaSim 工程运行闭环。Bridge 仓库管理研究代码和可复现配置。学校从 [A 组快速开始](step_A/README.md) 拉取代码、准备固定版官方仓库和验收两版开发样本。运行 A 组不需要启动 ROS 2。正式实验统一使用 Blackwell 6000 服务器。B–E 当前为预留目录。
+冻结发布接口为 AE01.1。研究代码在本仓库，运行时使用独立的官方 AlpaSim。学校 Blackwell 6000 是正式运行目标，家用机仅验证非正式开发样本。A–E 不需要 ROS 2。下面的初始化只做准备和检查。带组名的正式命令会启动真实仿真。
 
-| 目录 | 内容 |
-|---|---|
-| [step_A](step_A/README.md) | 官方 Alpamayo2-Edge 基线、采集、统一评价和复现工具 |
-| [step_B](step_B/README.md) | 当前及历史 BEV 轨迹选择 |
-| [step_C](step_C/README.md) | 真实未来 BEV 轨迹选择 |
-| [step_D](step_D/README.md) | 在 B 选择的路径上优化速度 |
-| [step_E](step_E/README.md) | 在 C 选择的路径上优化速度 |
+| 组 | 每场从本组实际状态重新生成六条候选 | 正式交付 |
+|---|---|---|
+| [A](step_A/README.md) | 原生 Alpamayo2-Edge、CLOSEST_LATERAL、原生 MPC | A_441_Return.zip |
+| [B](step_B/README.md) | 当前与历史 21 帧恒速度外推，DE05 S v2 六选一 | B_441_Return.zip |
+| [C](step_C/README.md) | 记录非自车未来，DE05 S v2 六选一 | C_441_Return.zip |
+| [D](step_D/README.md) | B 的因果输入与选轨，按条件调用 STOMP R2.7，S–T E02.2 调速、复评与终选 | D_441_Return.zip |
+| [E](step_E/README.md) | C 的记录未来与选轨，按条件调用 STOMP R2.7，S–T E02.2 调速、复评与终选 | E_441_Return.zip |
+
+### 首次准备
+
+需要 Linux x86_64，Python 3.11+、Git 与 Git LFS、uv、GNU patch、g++ C++17、Rust/Cargo、iproute2、findmnt、Docker Engine 和 Compose 插件、NVIDIA 驱动及 Container Toolkit。普通用户需要仓库 SSH 读权、本机 Docker 权限、NAS 读写及可互斥的 flock、足额空间与配额，有权下载 NVIDIA 模型、两个版本的 NuRec 数据和镜像。使用一张空闲且支持原生 BF16 的 GPU，清除 CUDA_VISIBLE_DEVICES。正式跑之前按本机两版小样用量及资产预留空间，持续监控，不精简 ASL、候选、观测或控制证据。多主机不共跑一个输出目录。
+
+在新机器按需先登录。模型和资产使用 Hugging Face 账户已获授权的 `nvidia/Alpamayo2-Edge`、`nvidia/PhysicalAI-Autonomous-Vehicles-NuRec`。通过交互式凭据管理工具登录，HF_HOME 与下面的机器配置保持一致。已有登录可复用。缺权限先联系管理员开通，不将密钥写入命令行、仓库或日志。
+
+```bash
+unset CUDA_VISIBLE_DEVICES
+git lfs install --skip-repo
+hf auth login
+docker login nvcr.io
+nvidia-smi
+docker compose version
+findmnt -o TARGET,SOURCE,FSTYPE,OPTIONS
+```
+
+基础镜像是本地锁定的 `alpasim-base:0.212.0`，需要在已授权的机器间分发。渲染器可一起导入，缺失时初始化按摘要拉取。先由原机管理员在可信源核对镜像 ID，再通过授权通道传输 tar 和独立校验值。
+
+```bash
+docker image inspect -f '{{.Id}}' alpasim-base:0.212.0 nvcr.io/nvidia/nre/nurec-ga:26.10.00
+docker image save -o AE01-images.tar alpasim-base:0.212.0 nvcr.io/nvidia/nre/nurec-ga:26.10.00
+sha256sum AE01-images.tar > AE01-images.tar.sha256
+```
+
+在学校镜像文件所在目录执行下列命令。已有正确镜像时可跳过。若本地同名标签已指向其他镜像，先由管理员隔离，避免替换正在使用的版本。
+
+```bash
+sha256sum -c AE01-images.tar.sha256 && docker image load -i AE01-images.tar
+docker image inspect -f '{{.Id}}' alpasim-base:0.212.0 nvcr.io/nvidia/nre/nurec-ga:26.10.00
+```
+
+基础与渲染镜像 ID 依次为 `sha256:317cf56ee05864efa728632ee47efd71d1d32264363326405b6f19e5006d3a5b`、`sha256:cec2374b07e7f48d08cb7dafd7ec296a0b3dafabc46aa8e96b1564842021776d`。清单和源锁见 [release.lock.json](experiments/release.lock.json)、[freeze.json](experiments/contract/freeze.json)。镜像不随 Git 分发。
+
+在学校项目父目录运行。第一次提示填写绝对路径，使用不含空格和符号链接的独立目录。
+
+```bash
+GIT_LFS_SKIP_SMUDGE=1 git clone --branch main --single-branch git@github.com:lywang1016/Alpasim_ROS2_Bridge.git
+cd Alpasim_ROS2_Bridge
+bash experiments/setup_school.sh
+```
+
+- 初次设置保存到 Git 忽略的 `experiments/machine.local.toml`。指定真正挂载点、NAS 下两个互不嵌套的目录 `archive` 和 `usdz`、Bridge 外的官方仓和 HF_HOME、单个 GPU 序号或 UUID。官方仓位置填不存在的新目录或锁定版本的干净仓库。挂载源需与 `findmnt -n -T "$MOUNT" -o SOURCE` 一致。配额 `user` 使用 Linux quota，只有管理员已确认文件系统向本账号返回有效可用额度时才可选 `statvfs`。`min_free_gib` 是逐次检查的下限，不能代替全程容量预算。
+- 非交互初始化可预置 [machine.example.toml](experiments/machine.example.toml) 各字段，对已有配置直接复用。首次可用 `cp -n experiments/machine.example.toml experiments/machine.local.toml` 并填写，也可运行 `bash experiments/setup_school.sh --config "$CONFIG"` 使用外部 TOML。若一直使用外部配置，组命令也加 `--config "$CONFIG"`。
+- 初始化核对或创建官方 `https://github.com/NVlabs/alpasim.git` 的 `0fceec9ebc917a7f910811b677739ddebbabba51` 版本、V5 导航 256 片、车头贴图、Python 3.12.14 锁定环境和 SDK `02f55a7aeabc1a2b9f7a80445c08e40bddc89f5e`。Edge 快照 `b92b6aa326bd3e2235db28f248ad5a30b5890e64`。按实际二进制、权重和 CPU 参数、容器 GPU、BF16、注意力、C++ 动态库、挂载及读写锁验证。完整驾驶与渲染扩展需下面的真实开发小样验收。驱动或扩展不兼容时在学校按锁修复环境，禁止自动换模型、镜像或推理精度。
+- NAS 缓存以资产 UUID 命名，两版均按固定数据提交核验 LFS 大小和 SHA-256、USDZ 结构和场景身份。首次使用无证明的已有文件需要访问元数据。仅缺文件时下载到同卷暂存目录，逐资产加锁，验完原子发布。正式启动前不会批量抓取 441 个 USDZ。缺资源先恢复挂载、权限、认证、锁定镜像或正确的官方检出，再执行同一初始化。损坏的证据需隔离核查。
+
+### 拉取、精确复现与到机自检
+
+已有干净的本人仓库 main 使用以下命令。核对远端和验收包中的提交，不在有本机改动的分支合并。机器配置未变且已验证时可以直接运行组入口。
+
+```bash
+git status --short --branch
+git remote get-url origin
+git pull --ff-only origin main
+git rev-parse HEAD
+git ls-remote origin refs/heads/main
+bash experiments/setup_school.sh --check
+```
+
+未来 main 前进后，`RELEASE_SHA` 取验收包 `git/release.head` 中完整值。需要精确复现时，另建工作树并复用机器配置。
+
+```bash
+RELEASE_SHA=$(cat "$RELEASE_RETURN/git/release.head")
+GIT_LFS_SKIP_SMUDGE=1 git worktree add --detach "../AE01-$RELEASE_SHA" "$RELEASE_SHA"
+cp -n experiments/machine.local.toml "../AE01-$RELEASE_SHA/experiments/"
+cd "../AE01-$RELEASE_SHA"
+test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+bash experiments/setup_school.sh --check
+```
+
+无副作用的 dry-run 仅需入口 Python 和 Git，直接从调度器生成各组计划。学校首次到机建议运行双版本真实小样检查渲染与执行。`--check` 使用已有环境和两版缓存，`--smoke` 选择 [smoke_dev.csv](step_A/manifests/smoke_dev.csv) 两条独立开发样本，给每组建立独立 SMOKE 目录，完成评价、复核与打包。需要补齐依赖或缓存时先运行普通初始化。可仅用 `bash experiments/run_full.sh E --smoke` 验证指定组。
+
+```bash
+plans=$(mktemp -d)
+for group in A B C D E; do bash experiments/run_full.sh "$group" --dry-run > "$plans/$group.csv"; done
+python3 -B experiments/verify_release.py --plans "$plans"
+bash experiments/setup_school.sh --check --smoke
+```
+
+### 正式单组运行与取包
+
+准备好后在仓库根目录任选一行。每行独立运行一个组的 441 场，可先运行 E。各场从该组实时会话启动，训练、开发样本、875 场复验及其他组结果均不进入本组调度。A–E 采用同一 [441 场清单](step_A/manifests/pai_curated_val_441.csv)，26.01 有 177 场，26.04 有 264 场，同时保留 validation 220 场与 test 221 场。
+
+```bash
+bash experiments/run_full.sh A
+bash experiments/run_full.sh B
+bash experiments/run_full.sh C
+bash experiments/run_full.sh D
+bash experiments/run_full.sh E
+```
+
+每次运行先锁定 SHA、方法、协议、环境、场次、起点规则与重复号 1。一次只运行一组、一场和一张卡。终端显示进度、问题记录、最终状态、绝对路径和 SHA-256。每组完整包在 `<archive>/FORMAL/<Bridge完整SHA>/<组>/<组>_441_Return.zip`。例如取回 A 后，`PACKAGE` 指向 ZIP 绝对路径，旁边保留同名 `.sha256` 校验文件。
+
+```bash
+(cd "$(dirname "$PACKAGE")" && sha256sum -c "$(basename "$PACKAGE").sha256")
+python3 -B experiments/check_package.py "$PACKAGE"
+python3 -B experiments/verify_release.py --package "$PACKAGE"
+```
+
+- **恢复**　同一版本和机器配置下重输原命令。核对每次尝试、原始日志封存、绑定的命令和指纹后复用已完成场次。缺少归档包可以从已验证的证据重建。已签收内容不一致即停止，保留旧包。NAS 掉挂时只在恢复原挂载、确认来源和可写额度后继续。遇到协议、软件、占用或文件冲突先查本组 `identity.json`、`dispatch.json`、`checks/`、`receipts/` 和 `scenes/<key>/try-*/`。禁止通过删除凭据、重置索引或切换组别续跑。
+- **失败**　无驾驶证据的技术失败每键最多两次尝试。出现驾驶证据、无有效输出、求解异常、沿用、碰撞、越界和真实低分均留存，禁止换结果。证据缺失或中断用非零退出和 PARTIAL 包或中断记录标明，数据卷不可用时以终端错误及已落盘的尝试为准。`analysis/` 保留逐场重算和验证记录。大文件完整留在 NAS，取回脱敏结果 ZIP 与校验值。
+- **统一协议**　每步 22 张图像、6 相机、BF16、10 Hz、2.2 秒预热、原序 6 条候选和 64 个未来点，含当前点的 MPC 参考为 65 点。交通与导航用 RECORDED。B/D 只读当前和过去两秒，C/E 使用完整记录非自车未来。规划道路事件用整车几何净距 ≤ 0.5 m，相等时触碰而深度为零。按 F、S₂、Q、Edge 原选、负索引降序。D/E 道路条件或全不可行可触发 STOMP，保留零偏移、合法父轨迹及停等、未走完 S–T，复评和接纳沿用 DE05。
+- **评价**　先核对原始连续时钟。Δ 为 100000 µs，末状态 `t* = t₀ + Δ floor((min(t_plan,T_src − 6400000) − t₀) / Δ)`，末发控在前一拍。末节点诊断 RPC 与发控分别计数。X 为共同截止原生 rollouts 分数的场景均值。计分提前结束后全程无缓冲安全事件仍计入 AL–AO。逐场重算 GT 进度和控制参考，分列参考送达、求解失败和沿用命令。列号、缺测原因、分母见包内 field_audit.json。V、EY 待人工确认。未建立可靠放行时刻和任务终点判据，DC–DF 留空。各阶段耗时有嵌套，不能相加成总耗时。
+- **边界**　[共用入口](experiments/README.md) 是本次发布链路。旧 `step_A/run.py` 的 P1 分阶段计划与 HOME_REFERENCE_ONLY 锁、`step_E/score_de05/run.sh` 的旧任务依赖与 `step_D/online_de05/protocol.py` 的开发序列保留作复核。正式链路只复用其组别映射，使用版本化代码生成原生覆盖文件，官方检出不打补丁。研究目录下各组的旧命令属于开发历史。
 
 ## ROS 2 Bridge
 
