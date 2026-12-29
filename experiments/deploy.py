@@ -166,6 +166,9 @@ SYSTEM = "src/controller/alpasim_controller/system.py"
 
 
 def overlay(job, settings, mode, clock, group, repo, stage):
+    # native_run.prepare returns the shared reference dictionary. Only the
+    # current job owns additional mounts and the corresponding hash pairs.
+    settings["overlays"] = dict(settings["overlays"])
     path = job / "setup/compose-a.yaml"
     cfg = native_run.load(path)
     services = cfg["services"]

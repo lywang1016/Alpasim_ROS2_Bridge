@@ -15,7 +15,7 @@ from school import LOCAL, doctor, exclusive
 from tools.check_storage import inspect
 
 
-def execute(cfg, rows, capture_only):
+def execute(cfg, rows, capture_only, revision):
     from capture import record
 
     group = rows[0]["group"]
@@ -58,6 +58,8 @@ def execute(cfg, rows, capture_only):
         records = []
         failed = 0
         for i, row in enumerate(rows, 1):
+            if revision and row["revision"] != revision:
+                continue
             print(f"{i}/{len(rows)}", row["key"], row["revision"], flush=True)
             prev = ledger.collect(root, row, pin(identity), guard, launch)
             records.append(prev)
@@ -77,6 +79,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("group", choices=tuple(METHODS))
     p.add_argument("--config", type=Path, default=LOCAL)
+    p.add_argument("--revision", choices=["26.01", "26.04"], help="Development capture only")
     opt = p.add_mutually_exclusive_group()
     opt.add_argument("--dry-run", action="store_true")
     opt.add_argument("--smoke", action="store_true")
@@ -86,6 +89,8 @@ def main():
         help="Only seal the two development recordings for release audit",
     )
     args = p.parse_args()
+    if args.revision and not args.collect_smoke:
+        p.error("--revision requires --collect-smoke")
     rows = plan(args.group, "SMOKE" if args.smoke or args.collect_smoke else "FORMAL")
     if args.dry_run:
         preview(rows)
@@ -94,7 +99,7 @@ def main():
     binary = native_python(cfg["host"])
     if Path(sys.executable) != binary:
         os.execv(binary, [str(binary), "-B", str(HERE / "dispatch.py"), *sys.argv[1:]])
-    return execute(cfg, rows, args.collect_smoke)
+    return execute(cfg, rows, args.collect_smoke, args.revision)
 
 
 if __name__ == "__main__":
