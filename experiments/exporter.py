@@ -166,7 +166,7 @@ def aggregate(run, scenes, attempts, cost, issues):
         ),
         Q=sum(a["technical"] and a["started"] for a in attempts),
         R=sum(s["early_end"] for s in scenes)
-        + sum(a["state"] == "NO_VALID_OUTPUT" for a in attempts),
+        + sum(a["state"] == "NO_VALID_OUTPUT" and not a["adopted"] for a in attempts),
         S=sum(a["started"] for a in attempts)
         - len({a["key"] for a in attempts if a["started"]}),
         T=len(issues),
@@ -230,6 +230,12 @@ def aggregate(run, scenes, attempts, cost, issues):
     for k in COLUMNS - row.keys():
         row[k], denom, op = reduce_values(k, scenes)
         stats[k] = (denom, op)
+    incomplete = any(s["early_end"] for s in scenes)
+    if incomplete:
+        row["X"] = None
+        row["GN"] += (
+            " 发生无有效输出。N/O 计入已核验的驾驶失败。P 只含安全标志齐全的场次，X 不发布子集平均。全窗指标仅供诊断，见逐列分母。"
+        )
     audit = {}
     for k, d in DICTIONARY.items():
         per = k in stats and k not in POOLED and k not in "FH FI FJ FK FL FM".split()
@@ -258,7 +264,9 @@ def aggregate(run, scenes, attempts, cost, issues):
             coverage=dict(available_scenes=count, valid_scenes=n),
             check="experiments/exporter.py aggregate + verify_release + tests/test_release.py",
         )
-        if row[k] is None:
+        if k == "X" and incomplete:
+            item["reason"] = "缺少提前结束场次的原生共同终点评分，不以已完成子集代替。"
+        elif row[k] is None:
             item["reason"] = REASONS.get(k, "没有可核验样本，查看 unresolved")
         elif row[k] == 0:
             item["zero"] = "已核实为零"
@@ -312,6 +320,19 @@ def payload(root, rows, scenes, attempts, meta, issues):
             and s["valid"],
             "source or run identity",
         )
+        if s["early_end"]:
+            require(
+                s["end_reason"] == "NO_VALID_OUTPUT"
+                and s["official_u"] is None
+                and not s["score_verified"]
+                and any(
+                    issue["attempt_id"] == s["attempt_id"]
+                    and issue["state"] == "NO_VALID_OUTPUT"
+                    for issue in issues
+                ),
+                "missing planning failure",
+            )
+            continue
         require(
             s["score_verified"]
             and abs(s["official_u"] - s["recomputed_u"]) <= 1e-9
@@ -386,6 +407,8 @@ def payload(root, rows, scenes, attempts, meta, issues):
         cost_ok=bool(row["FH"]) and all(s["cost_verified"] for s in scenes),
         sources="scenes.jsonl / steps, denominator, modules, official, control, gpu; attempts.csv / seal_sha256",
         issues=issues,
+        score_observed=sum(s["score_verified"] for s in scenes),
+        early_stops=sum(s["early_end"] for s in scenes),
         score_max_error=row["AK"],
         unique_keys=len(by_scene),
         missing=[k for k, x in row.items() if x is None],
@@ -411,10 +434,10 @@ def payload(root, rows, scenes, attempts, meta, issues):
         run["status"] = "PARTIAL"
     text = f"""# AE01.1 {group} · {mode} · {run["status"]}
 
-{METHODS[group]}。覆盖 {len(scenes)}/{len(rows)}，技术失败 {row["Q"]}，未解决 {row["T"]}，驾驶失败 {row["AR"]}。
+{METHODS[group]}。覆盖 {len(scenes)}/{len(rows)}，技术失败 {row["Q"]}，未解决 {row["T"]}，有证据的 AR 事件 {row["AR"]}，提前结束 {row["R"]}。
 官方同窗 U 均值 {row["X"]}，计分窗有责或驶离 {row["AA"]}，驾驶全窗有责或驶离 {row["AO"]}，全窗任意接触 {row["AL"]}。
 驾驶 RPC {row["FH"]} 次，P95 {row["FL"]} ms，分配 {row["GB"]} GPU·h，结果 {row["GC"]} GiB。
-计分可在共同终点前结束，安全窗保留末状态。发控不含末节点。优化计时嵌套见 cost.json。
+正常驾驶的计分可在共同终点前结束，安全窗保留末状态。无有效输出会提前结束，保留其决策前缀、成本与未发控证据，不补分，整组进入 PARTIAL。发控不含末节点。优化计时嵌套见 cost.json。
 未提供可信放行事件及任务成功判据。人工审核 V、EY 待填。逐列分母、证据和空值见 field_audit.json。
 解压后执行 `sha256sum -c SHA256SUMS`。使用同版本仓库的 `python3 -B experiments/check_package.py ZIP_PATH` 重算。
 NAS 索引以 {mode}/<attempts.csv 中的 capture_commit>/{group}/ 为根，按 attempts.csv 中相对路径核查。SYNTHETIC 无真实驾驶记录。SMOKE 不计入正式分母。

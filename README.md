@@ -103,6 +103,8 @@ bash experiments/run_full.sh D
 bash experiments/run_full.sh E
 ```
 
+若 D/E 在发控前返回 `NO_VALID_OUTPUT`，调度器保留该次驾驶并继续剩余场景。通过前缀核验后计入 N/O 和提前结束 R，原生未给出同终点评分时该场 U 和整组 X 均为空。P 只统计全窗安全证据齐备的场次。此时输出 PARTIAL 诊断包，不能用其余场次的均值填 X，也不能择优重跑。
+
 每次运行先锁定 SHA、方法、协议、环境、场次、起点规则与重复号 1。一次只运行一组、一场和一张卡。终端显示进度、问题记录、最终状态、绝对路径和 SHA-256。每组完整包在 `<archive>/FORMAL/<Bridge完整SHA>/<组>/<组>_441_Return.zip`。例如取回 A 后，`PACKAGE` 指向 ZIP 绝对路径，旁边保留同名 `.sha256` 校验文件。
 
 ```bash

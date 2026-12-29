@@ -122,7 +122,18 @@ def record(job, row, cfg, health, stage, guard):
     )
     guard()
     savej(job / "started.json", dict(ns=time.time_ns()))
-    native_run.execute(job, settings, guard)
+    try:
+        native_run.execute(job, settings, guard)
+    except Exception:
+        guard()
+        if (job / "live/no_output.json").exists():
+            savej(
+                job / "stopped.json",
+                dict(
+                    ns=time.time_ns(), launcher_wall_s=time.monotonic() - begin_launch
+                ),
+            )
+        raise
     savej(
         job / "returned.json",
         dict(ns=time.time_ns(), launcher_wall_s=time.monotonic() - begin_launch),

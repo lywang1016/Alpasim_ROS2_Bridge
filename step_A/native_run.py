@@ -372,6 +372,9 @@ def execute(job, verified, guard):
                     proc.terminate()
                     proc.wait(timeout=60)
             elapsed = (time.perf_counter_ns() - begin) / 1e9
+            if proc.returncode and (job / "live/no_output.json").exists():
+                guard()
+                container_evidence(job, dc, verified, elapsed, info, proc.returncode)
             require(
                 proc.returncode == 0 and observer.poll() is None,
                 "Native execution or GPU sampler failed",
@@ -389,9 +392,7 @@ def execute(job, verified, guard):
             )
 
 
-def evidence(job, dc, verified, elapsed, gpu):
-    from google.protobuf.json_format import MessageToDict
-
+def container_evidence(job, dc, verified, elapsed, gpu, exit_code):
     a = SimpleNamespace(native=job / "native", trace=job / "trace", asset=Path(verified["cache"]))
     devices = {}
     images = {}
@@ -413,7 +414,7 @@ def evidence(job, dc, verified, elapsed, gpu):
         require(images[name] == image_id, "Image changed after prepare")
     savej(
         job / "setup/containers.json",
-        dict(images=images, mounts=mounts, devices=devices, compose_wall_s=elapsed, exit_code=0),
+        dict(images=images, mounts=mounts, devices=devices, compose_wall_s=elapsed, exit_code=exit_code),
     )
 
     for service in ("runtime-0", "driver-0"):
@@ -441,6 +442,14 @@ def evidence(job, dc, verified, elapsed, gpu):
         mounts["driver-0"]["/root/.cache/huggingface/hub"] == [verified["model_cache"], False],
         "Different model cache",
     )
+    return images
+
+
+def evidence(job, dc, verified, elapsed, gpu):
+    from google.protobuf.json_format import MessageToDict
+
+    a = SimpleNamespace(native=job / "native", trace=job / "trace", asset=Path(verified["cache"]))
+    images = container_evidence(job, dc, verified, elapsed, gpu, 0)
     files = native.layout(a.native)
     require(len(readj(files["summary"])["rollouts"]) == 1, "Unexpected rollout count")
     require(

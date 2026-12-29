@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from alpasim_utils.geometry import Trajectory, pose_from_grpc, trajectory_from_grpc
 from a_pilot.common import require, readj, one, digest
-from a_pilot.native import layout, messages, payload_hash
+from a_pilot.native import messages, payload_hash
 from a_pilot.telemetry import records, quat_error
 from scipy.spatial.transform import Rotation
 from step_E.score_de05.independent import metrics, quality, close, plans
@@ -18,18 +18,24 @@ def lines(file):
     return [json.loads(line) for line in file.read_text().splitlines()]
 
 
-def check_source(job, group):
+def check_source(job, group, *, stopped=False, development=False):
     settings = readj(job / "setup/verified.json")
-    observed = readj(job / "setup/containers.json")
-    require(
-        observed["images"] == settings["images"] == SPEC["home_image_reference"],
-        "image provenance",
-    )
-    m = observed["mounts"]
+    inspection = job / "setup/containers.json"
+    require(settings["images"] == SPEC["home_image_reference"], "image configuration")
+    m = None
+    if inspection.is_file():
+        observed = readj(inspection)
+        require(observed["images"] == settings["images"], "image provenance")
+        m = observed["mounts"]
+    else:
+        require(stopped and development, "missing Docker inspection")
     for file, (_, sha) in settings["overlays"].items():
         key = file.split("/")[1] + "-0"
         require(
-            m[key]["/repo/" + file] == [str(job / "overlay" / file), False]
+            (
+                m is None
+                or m[key]["/repo/" + file] == [str(job / "overlay" / file), False]
+            )
             and digest(job / "overlay" / file) == sha,
             "overlay drift",
         )
@@ -41,7 +47,7 @@ def check_source(job, group):
 
         panel = job / "setup/runtime-dashboard.json"
         require(
-            m["runtime-0"]["/repo/" + DASHBOARD] == [str(panel), False]
+            (m is None or m["runtime-0"]["/repo/" + DASHBOARD] == [str(panel), False])
             and digest(panel) == settings["dashboard"]["mounted"],
             "telemetry overlay",
         )
@@ -58,7 +64,7 @@ def check_source(job, group):
     )
     spec = SPEC["de05_active_" + mode]
     require(
-        m["runtime-0"]["/opt/de03"] == [str(job / "extension"), False],
+        m is None or m["runtime-0"]["/opt/de03"] == [str(job / "extension"), False],
         "extension not mounted read-only",
     )
     seen = {
@@ -73,14 +79,14 @@ def check_source(job, group):
         "runtime file drift",
     )
     start = readj(job / "live/start.json")
-    done = readj(job / "live/complete.json")
+    done = None if stopped else readj(job / "live/complete.json")
     require(
         start["mode"] == mode
         and start["group"] == group
-        and done["session"] == start["scope"]["session"],
+        and (done is None or done["session"] == start["scope"]["session"]),
         "session",
     )
-    for doc in (start, done):
+    for doc in [start] if stopped else [start, done]:
         origins = doc["origins"]
         require(
             all(
@@ -99,11 +105,13 @@ def check_source(job, group):
     scope = dict(start["scope"])
     scope["session_digest"] = pin(scope.pop("session"))
     return dict(
-        modules=done["origins"],
+        modules=(start if stopped else done)["origins"],
+        docker_inspected=m is not None,
+        origin_phase="startup" if stopped else "completion",
         loaded=seen,
         scope=scope,
         clock=start["clock"],
-        steps=done["steps"],
+        steps=len(lines(job / "live/choices.jsonl")) if stopped else done["steps"],
     )
 
 
@@ -176,17 +184,25 @@ def selector(live, g, f, sd, edge, terminal):
                 meta["metrics"]["S_v2"],
             )
             require(meta["method"] == f["method"], "final source")
-            h = hashlib.sha256()
-            for arr, dtype in (
-                (a["times"], "<i8"),
-                (a["OUT_x"], "<f8"),
-                (a["OUT_r"], "<f8"),
-            ):
-                h.update(np.ascontiguousarray(arr, dtype=dtype).tobytes())
-            require(
-                h.hexdigest() == meta["results"]["OUT"]["plan_hash"],
-                "accepted reference hash",
-            )
+            if f["method"] == "NO_VALID_OUTPUT":
+                require(
+                    meta["results"]["OUT"] is None
+                    and "OUT_x" not in a
+                    and "OUT_r" not in a,
+                    "unexpected substitute",
+                )
+            else:
+                h = hashlib.sha256()
+                for arr, dtype in (
+                    (a["times"], "<i8"),
+                    (a["OUT_x"], "<f8"),
+                    (a["OUT_r"], "<f8"),
+                ):
+                    h.update(np.ascontiguousarray(arr, dtype=dtype).tobytes())
+                require(
+                    h.hexdigest() == meta["results"]["OUT"]["plan_hash"],
+                    "accepted reference hash",
+                )
             timings = meta["timings"]
             row.update(
                 plans_checked=n,
@@ -197,19 +213,28 @@ def selector(live, g, f, sd, edge, terminal):
                 st_ms=timings["st"],
                 optimizer_ms=(f["opt_end"] - f["opt_start"]) / 1e6,
             )
-        return row, None if terminal else a["OUT_x"], None if terminal else a["OUT_r"]
+        if terminal or f["method"] == "NO_VALID_OUTPUT":
+            return row, None, None
+        return row, a["OUT_x"], a["OUT_r"]
 
 
-def delivered(job, g, clock):
-    raw = layout(job / "native")
+def delivered(job, g, clock, *, stop=None):
+    asl = one((job / "native").glob("rollouts/*/*/rollout.asl"), "ASL")
     trace = job / "trace"
     first = clock["first"]
-    last = clock["last"]
+    last = clock["last"] if stop is None else stop["t0_us"]
+    if stop is not None:
+        require(
+            g in "DE"
+            and first <= last < clock["last"]
+            and last == first + stop["step"] * 100000,
+            "failure time",
+        )
     ticks = list(range(first, last + 1, 100000))
     responses = []
     requests = {}
     estimated = {}
-    for msg in messages(raw["asl"]):
+    for msg in messages(asl):
         k = msg.WhichOneof("log_entry")
         if k == "driver_return":
             responses.append(msg.driver_return)
@@ -263,7 +288,7 @@ def delivered(job, g, clock):
             )
     rows = []
     for i, (t, resp) in enumerate(zip(ticks, responses, strict=True)):
-        terminal = t == last
+        terminal = t == clock["last"]
         candidates = list(resp.debug_info.sampled_trajectories)
         edge = model[t]["index"]
         require(
@@ -306,7 +331,7 @@ def delivered(job, g, clock):
                     (f["step"], f["t0_us"], f["terminal"], f["group"])
                     == (i, t, terminal, g)
                     and f["payloads"] == [payload_hash(p) for p in candidates]
-                    and f["session"] == raw["asl"].parent.name,
+                    and f["session"] == asl.parent.name,
                     "session join",
                 )
                 require(
@@ -325,9 +350,14 @@ def delivered(job, g, clock):
                         "recorded access",
                     )
                 stats, x, r = selector(live, g, f, sd, edge, terminal)
+                require(
+                    (f["method"] == "NO_VALID_OUTPUT")
+                    == (stop is not None and t == last),
+                    "unexpected planning failure",
+                )
                 row.update(stats)
         rows.append(row)
-        if terminal:
+        if t == last:
             continue
         req = requests[t]
         ref = req.planned_trajectory_in_rig

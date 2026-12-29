@@ -296,6 +296,37 @@ class Export(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing critical"):
             payload(self.root, rows, [bad, *sc[1:]], attempts, meta, issues)
 
+    def test_unscored_drive_counts_once_and_blocks_partial_mean(self):
+        from exporter import aggregate, packed_cost
+
+        rows, sc, attempts, meta, _ = self.data
+        incomplete = sc[0] | dict(
+            early_end=True,
+            score_verified=False,
+            official_u=None,
+            collision=None,
+            fault=None,
+            offroad=None,
+            cells=sc[0]["cells"] | dict(X=None, AL=None, AM=None, AN=None, AO=None),
+        )
+        records = [incomplete, sc[1]]
+        chosen = [attempts[0] | dict(state="NO_VALID_OUTPUT"), attempts[1]]
+        run, _ = payload(self.root, *self.data)
+        row, fields = aggregate(
+            run,
+            records,
+            chosen,
+            packed_cost(records, chosen, meta["hardware"]),
+            [dict(state="NO_VALID_OUTPUT")],
+        )
+        self.assertEqual(
+            (row["N"] + row["O"], row["P"], row["R"], row["T"], row["Q"]),
+            (2, 1, 1, 1, 0),
+        )
+        self.assertIsNone(row["X"])
+        self.assertEqual(fields["AL"]["denominator"], 1)
+        self.assertIn("reason", fields["X"])
+
     def test_mixed_grid(self):
         rows, sc, attempts, meta, issues = self.data
         with self.assertRaisesRegex(ValueError, "unscheduled"):

@@ -29,26 +29,70 @@ def verify_scene(s, r):
     require(
         s["valid"] is True
         and s["access_verified"] is True
-        and s["score_verified"] is True,
+        and type(s["early_end"]) is bool,
         "incomplete scene",
     )
-    for k in ("early_end", "collision", "fault", "offroad"):
-        require(type(s[k]) is bool, "safety flag " + k)
-    require(not s["fault"] or s["collision"], "fault without contact")
-    require(
-        s["official_u"] == s["cells"]["X"] and 0 <= s["official_u"] <= 1,
-        "official score",
-    )
-    v.close(s["recomputed_u"], s["official_u"], "U")
     t0 = s["t0_us"]
     last = t0 + (min(s["t_plan_us"], s["T_src_us"] - 6400000) - t0) // 100000 * 100000
-    ticks = list(range(t0, last + 1, 100000))
-    require(
-        last == s["t_star_us"] == s["actual_end_us"] == s["last_control_us"] + 100000
-        and [p["t0_us"] for p in s["steps"]] == ticks
-        and s["score_end_us"] in ticks,
-        "native endpoint",
-    )
+    if s["early_end"]:
+        stop = s["stop"]
+        require(
+            r["mode"] != "SYNTHETIC"
+            and r["group"] in "DE"
+            and s["end_reason"] == "NO_VALID_OUTPUT"
+            and stop["step"] == s["control"]["delivered"]
+            and stop["eligible"] == 0
+            and s["steps"][-1]["method"] == "NO_VALID_OUTPUT"
+            and not stop["selected_reference"]
+            and "reference_hash" not in s["steps"][-1]
+            and s["score_verified"] is False,
+            "unverified early termination",
+        )
+        require(
+            s["official_u"]
+            is s["recomputed_u"]
+            is s["cells"]["X"]
+            is s["score_end_us"]
+            is None
+            and all(s[k] is None for k in ("collision", "fault", "offroad"))
+            and all(s["cells"][k] is None for k in ("AL", "AM", "AN", "AO")),
+            "invented outcome",
+        )
+        require(
+            last == s["t_star_us"]
+            and t0
+            <= s["actual_end_us"]
+            == stop["t0_us"]
+            == t0 + 100000 * stop["step"]
+            < last,
+            "failure clock",
+        )
+        ticks = list(range(t0, s["actual_end_us"] + 1, 100000))
+        require(
+            [r["t0_us"] for r in s["steps"]] == ticks
+            and s["last_control_us"] == (ticks[-2] if len(ticks) > 1 else None),
+            "failure prefix",
+        )
+    else:
+        require(s["score_verified"] is True, "unverified score")
+        for k in ("early_end", "collision", "fault", "offroad"):
+            require(type(s[k]) is bool, "safety flag " + k)
+        require(not s["fault"] or s["collision"], "fault without contact")
+        require(
+            s["official_u"] == s["cells"]["X"] and 0 <= s["official_u"] <= 1,
+            "official score",
+        )
+        v.close(s["recomputed_u"], s["official_u"], "U")
+        ticks = list(range(t0, last + 1, 100000))
+        require(
+            last
+            == s["t_star_us"]
+            == s["actual_end_us"]
+            == s["last_control_us"] + 100000
+            and [p["t0_us"] for p in s["steps"]] == ticks
+            and s["score_end_us"] in ticks,
+            "native endpoint",
+        )
     samples = [p["driver_ms"] for p in s["steps"]]
     require(
         samples == s["driver_rpc_ms"] and all(v.real(x) and x >= 0 for x in samples),
@@ -90,22 +134,24 @@ def verify_scene(s, r):
         )
     elif s["modules"]:
         raise ValueError("A has planner modules")
-    m = s["official"]["score_metrics"]
-    expected = (
-        0.0
-        if any(
-            m[k] for k in ("collision_at_fault", "offroad", "left_corridor_laterally")
+    if not s["early_end"]:
+        m = s["official"]["score_metrics"]
+        expected = (
+            0.0
+            if any(
+                m[k]
+                for k in ("collision_at_fault", "offroad", "left_corridor_laterally")
+            )
+            else (
+                1.0
+                if m["gt_dist_traveled_m"] < 5
+                else min(1.0, max(m["progress_clipped_rel"], 0.0) / 0.8)
+            )
         )
-        else (
-            1.0
-            if m["gt_dist_traveled_m"] < 5
-            else min(1.0, max(m["progress_clipped_rel"], 0.0) / 0.8)
-        )
-    )
-    v.close(s["official_u"], expected, "native reduction")
-    require(s["denominator"]["max_delta"] < 1e-7, "GT denominator")
-    for k in ("collision", "fault", "offroad"):
-        require(s[k] == s["full_events"]["rollout"][k], "full safety")
+        v.close(s["official_u"], expected, "native reduction")
+        require(s["denominator"]["max_delta"] < 1e-7, "GT denominator")
+        for k in ("collision", "fault", "offroad"):
+            require(s[k] == s["full_events"]["rollout"][k], "full safety")
     gpu = s["gpu"]
     require(
         s["cost_verified"] == (gpu["unresolved"] == gpu["peak_external_MiB"] == 0),
@@ -189,7 +235,7 @@ def check(path, expected_mode=None):
         require(
             a["key"] == s["key"]
             and a["seal_sha256"] == s["seal_sha256"]
-            and a["state"] == "CAPTURED",
+            and a["state"] == ("NO_VALID_OUTPUT" if s["early_end"] else "CAPTURED"),
             "attempt link",
         )
     assets = [
